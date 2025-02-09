@@ -1101,8 +1101,8 @@ def plot_density_map(
         shape = get_df(GeoLevel.REGIONE)
         shape = gpd.GeoDataFrame(shape, geometry="geometry")
 
-    #df.sindex
-    #shape.sindex
+    df.sindex
+    shape.sindex
     bbox = shape.total_bounds
     df = df.cx[bbox[0]:bbox[2], bbox[1]:bbox[3]]
 

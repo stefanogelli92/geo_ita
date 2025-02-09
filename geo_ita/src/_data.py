@@ -3,11 +3,10 @@ import shutil
 from datetime import datetime
 import logging
 import geopandas as gpd
-import pandas as pd
 import pandasdmx as sdmx
 import urllib.request
 import zipfile
-from typing import List, Tuple, Dict, Union
+from typing import Dict
 
 from valdec.decorators import validate
 from geo_ita.src.definition import *

@@ -927,8 +927,6 @@ def get_city_from_coordinates(
 
     # Ensure points are in the correct projection
     geo_df["geometry"] = geo_df["geometry"].centroid
-    geo_df["prova_x"] = geo_df["geometry"].x
-    geo_df["prova_y"] = geo_df["geometry"].y
     geo_df = geo_df.to_crs(cfg.SHAPE_CRS)
 
     # Perform spatial join with city boundaries
@@ -965,9 +963,9 @@ def get_city_from_coordinates(
 
 def __test_city_in_address(df, city_tag, address_tag):
     return df.apply(lambda x: x[city_tag].lower() in x[address_tag]
-    if (x[address_tag] and x[city_tag])
-    else False,
-                    axis=1)
+                    if (x[address_tag] and x[city_tag])
+                    else False, axis=1
+                    )
 
 
 def _fetch_urls(address, n_url_read):
