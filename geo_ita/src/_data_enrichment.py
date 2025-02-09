@@ -1,8 +1,9 @@
 import difflib
 import logging
 import ssl
+import re
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, Optional, List, Union
 import requests
 
 from valdec.decorators import validate
@@ -20,8 +21,7 @@ from googleapiclient.discovery import build
 from geo_ita.src.utils import *
 import geo_ita.src.config as cfg
 from geo_ita.src._data import (
-    get_df, get_df_comuni, get_administrative_changes_df, _clean_denomination_text,
-    get_double_languages_denomination,
+    get_df, get_df_comuni, get_administrative_changes_df, _clean_denomination_text, get_double_languages_denomination,
     _get_shape_italia, get_high_resolution_population_density_df
 )
 
@@ -35,14 +35,8 @@ geopy.geocoders.options.default_ssl_context = ctx
 
 
 def google_query(query, api_key, cse_id, **kwargs):
-    query_service = build("customsearch",
-                          "v1",
-                          developerKey=api_key
-                          )
-    query_results = query_service.cse().list(q=query,  # Query
-                                             cx=cse_id,  # CSE ID
-                                             **kwargs
-                                             ).execute()
+    query_service = build("customsearch", "v1", developerKey=api_key)
+    query_results = query_service.cse().list(q=query, cx=cse_id, **kwargs).execute()
     return query_results['items']
 
 
