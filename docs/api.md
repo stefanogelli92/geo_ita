@@ -1,0 +1,66 @@
+# Public API reference
+
+Signatures reflect the local source snapshot. Data-dependent methods require prepared ISTAT data.
+
+## `geo_ita.data`
+
+- `get_comuni_list()`
+- `get_province_list()`
+- `get_regioni_list()`
+- `get_df_comuni()`
+- `get_df_province()`
+- `get_df_regioni()`
+- `get_high_resolution_population_density_df()`
+- `update_data_istat(year=None)`
+
+## `geo_ita.data_enrichment`
+
+### `AddGeographicalInfo`
+
+- `__init__(self, df: pd.DataFrame)`
+- `set_comuni_tag(self, column_name: str)`
+- `set_province_tag(self, column_name: str)`
+- `set_regioni_tag(self, column_name: str)`
+- `run_simple_match(self)`
+- `get_not_matched_list(self)`
+- `get_n_not_matched(self)`
+- `run_find_frazioni_local(self, path=None)`
+- `run_find_frazioni(self)`
+- `run_find_frazioni_on_web(self, n_url_read: int=1)`
+- `get_result(self, add_missing: bool=False, drop_not_match: bool=False, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
+- `run_similarity_match(self, unique_flag: bool=False, threshold=cfg.min_acceptable_similarity)`
+- `get_similarity_result(self)`
+- `accept_similarity_result(self)`
+- `use_manual_match(self, manual_dict: Dict[str, str])`
+
+- `get_geo_info_from_comune(comune: str, provincia: str=None, regione: str=None, flag_find_frazioni: bool=True)`
+- `get_geo_info_from_regione(regione: str)`
+- `get_geo_info_from_provincia(provincia: str, regione: str=None)`
+- `get_city_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
+- `get_coordinates_from_address(df: pd.DataFrame, address_column: str, comune_column: Optional[str]=None, provincia_column: Optional[str]=None, regione_column: Optional[str]=None, n_url_read: int=1, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
+- `get_address_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
+- `aggregate_point_by_distance(df: pd.DataFrame, distance_in_meters: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='aggregation_code')`
+- `get_population_nearby(df: pd.DataFrame, radius: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='population')`
+### `GeoDataQuality`
+
+- `__init__(self, df: pd.DataFrame)`
+- `set_unique_key_column(self, column_name: str)`
+- `set_comuni_tag(self, column_name: str)`
+- `set_province_tag(self, column_name: str)`
+- `set_regioni_tag(self, column_name: str)`
+- `set_country_tag(self, column_name: str)`
+- `set_latitude_longitude_tag(self, longitude_column: Optional[str]=None, latitude_column: Optional[str]=None, geometry_column: Optional[str]=None)`
+- `start_check(self)`
+- `get_results(self)`
+- `plot_result(self, background_color: str='white', text_color: str='black', title: str='Geographical DataQuality', subtitle: str=None, save_in_path: Union[str, Path]=None)`
+
+## `geo_ita.plot`
+
+- `plot_choropleth_map_regionale(df: pd.DataFrame, regione_column: str, color_column: str, **kwargs)`
+- `plot_choropleth_map_provinciale(df: pd.DataFrame, provincia_column: str, color_column: str, **kwargs)`
+- `plot_choropleth_map_comunale(df: pd.DataFrame, comune_column: str, color_column: str, **kwargs)`
+- `plot_choropleth_map_comunale_interactive(df: pd.DataFrame, comune_column: str, color_columns: Union[str, list, dict], **kwargs)`
+- `plot_choropleth_map_provinciale_interactive(df: pd.DataFrame, provincia_column: str, color_columns: Union[str, list, dict], **kwargs)`
+- `plot_choropleth_map_regionale_interactive(df: pd.DataFrame, regione_column: str, color_columns: Union[str, list, dict], **kwargs)`
+- `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=True, show_plot: bool=True, dpi: int=100)`
+- `plot_point_map_interactive(df0: pd.DataFrame, latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: str=None, info_dict: Dict[str, str]=None, title: str=None, table: bool=True, width: int=1500, height: int=800, save_path: Union[str, Path]=None, show_plot: bool=True)`

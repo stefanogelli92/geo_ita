@@ -330,8 +330,8 @@ class GeoDataQuality:
 
         n_check = self.original_df["check"].sum()
         n_solved = self.original_df["solved"].sum()
-        log.info(f"Found {n_check} problems over {n_tot} ({n_check / n_tot:.2%}), "
-                 f"of which {n_solved} solved ({n_solved / n_check:.2%}).")
+        log.info(f"Found {n_check} problems over {n_tot} ({(n_check / n_tot if n_tot else 0.0):.2%}), "
+                 f"of which {n_solved} solved ({(n_solved / n_check if n_check else 0.0):.2%}).")
 
         for geo_level, v in self.detail_level.items():
             tag = get_tag_registry(CodeLevel.DENOMINATION, geo_level)

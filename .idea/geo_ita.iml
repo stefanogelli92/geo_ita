@@ -12,8 +12,10 @@
       <excludeFolder url="file://$MODULE_DIR$/geo_ita/data_sources/Regioni" />
       <excludeFolder url="file://$MODULE_DIR$/geo_ita/data_sources/Test" />
       <excludeFolder url="file://$MODULE_DIR$/geo_ita/data_sources/Variazioni" />
+      <excludeFolder url="file://$MODULE_DIR$/.venv" />
+      <excludeFolder url="file://$MODULE_DIR$/.venv1" />
     </content>
-    <orderEntry type="jdk" jdkName="geo_ita" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="Python 3.12 virtualenv at C:\Users\stefa\PycharmProjects\geo_ita\.venv312" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
   <component name="PyDocumentationSettings">

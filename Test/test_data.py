@@ -1,3 +1,4 @@
+import os
 import unittest
 import logging
 import pandas as pd
@@ -17,6 +18,7 @@ class TestData(unittest.TestCase):
         self.logger = logging.getLogger(self.__class__.__name__)
         logging.basicConfig(level=logging.INFO)
 
+    @unittest.skipUnless(os.environ.get("GEO_ITA_RUN_DATA_UPDATE_TESTS") == "1", "Opt-in destructive data refresh")
     def test_update_data_istat(self):
         logging.basicConfig(level=logging.INFO)
         update_data_istat(year=2022)
@@ -74,6 +76,7 @@ class TestData(unittest.TestCase):
         self.assertTrue(isinstance(result, list))
         self.assertGreater(len(result), 0)
 
+    @unittest.skipUnless(os.environ.get("GEO_ITA_RUN_DATA_UPDATE_TESTS") == "1", "Opt-in destructive data refresh")
     def test_download_high_density_population_df(self):
         remove_high_resolution_population_density_file()
         df = get_high_resolution_population_density_df()

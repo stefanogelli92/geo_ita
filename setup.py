@@ -1,14 +1,14 @@
 from setuptools import setup, find_packages
 
 
-with open("README.md", "r") as readme_file:
-    readme = readme_file.read()
+from pathlib import Path
 
-requirements = ["pandas", "twine", "geopandas>=0.12.1", "geopy",
-                "matplotlib>=3.1.1", "numpy", "descartes",
-                "xlrd", "openpyxl", "unidecode", "pyproj", "rtree",
-                "bokeh>=3.0.1", "requests", "beautifulsoup4", "google", "scipy",
-                "google-api-python-client", "valdec", "pydantic", "osm2geojson"]
+ROOT = Path(__file__).resolve().parent
+readme = (ROOT / "README.md").read_text(encoding="utf-8")
+requirements = [
+    line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    if line.strip() and not line.lstrip().startswith("#")
+]
 
 setup(
     name="geo_ita",
@@ -19,14 +19,13 @@ setup(
     long_description=readme,
     long_description_content_type="text/markdown",
     url="https://github.com/stefanogelli92/geo_ita.git",
-    packages=find_packages(exclude=("geo_ita.src")),
+    packages=find_packages(),
     install_requires=requirements,
     include_package_data=True,
     package_data={
             "geo_ita": ["data_sources/*.*"]
         },
     classifiers=[
-        "Programming Language :: Python :: 3.9",
-        "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+        "Programming Language :: Python :: 3",
     ],
 )

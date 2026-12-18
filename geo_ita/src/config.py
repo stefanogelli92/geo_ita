@@ -157,8 +157,6 @@ list_road_prefix = ["via", "viale", "strada", "st", "largo", "corso", "contrada"
 
 
 
-google_search_api_key = "AIzaSyDQTlp0F0tExsXg1PZn1FF_ugK_bwBhlqA"
-google_search_cse_id = "8558e6507a2bf9d77"
 
 overpass_url = 'http://overpass-api.de/api/interptreter'
 

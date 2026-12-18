@@ -1,6 +1,6 @@
+from pathlib import Path
 import difflib
 import logging
-import ssl
 import re
 from datetime import datetime
 from typing import Dict, Optional, List, Union
@@ -12,14 +12,13 @@ import pandas as pd
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse import csr_matrix
 import geopandas as gpd
-import geopy.geocoders
 from geopy.geocoders import Nominatim
 from geopy.extra.rate_limiter import RateLimiter
-from googlesearch import search
-from googleapiclient.discovery import build
 
 from geo_ita.src.utils import *
 import geo_ita.src.config as cfg
+from geo_ita.src._localities import LocalityIndex, default_localities_path, apply_locality_matches
+from geo_ita.src._web_search import search_urls, web_search_enabled
 from geo_ita.src._data import (
     get_df, get_df_comuni, get_administrative_changes_df, _clean_denomination_text, get_double_languages_denomination,
     _get_shape_italia, get_high_resolution_population_density_df
@@ -28,16 +27,8 @@ from geo_ita.src._data import (
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
 
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
-geopy.geocoders.options.default_ssl_context = ctx
 
 
-def google_query(query, api_key, cse_id, **kwargs):
-    query_service = build("customsearch", "v1", developerKey=api_key)
-    query_results = query_service.cse().list(q=query, cx=cse_id, **kwargs).execute()
-    return query_results['items']
 
 
 class AddGeographicalInfo:
@@ -329,7 +320,7 @@ class AddGeographicalInfo:
             df_changes = df_changes.explode(cfg.TAG_COMUNE)
             df_changes[cfg.TAG_COMUNE] = _clean_denomination_text(df_changes[cfg.TAG_COMUNE])
             df_changes["new_denominazione_comune"] = _clean_denomination_text(df_changes["new_denominazione_comune"])
-            df_changes["data_decorrenza"] = pd.to_datetime(df_changes["data_decorrenza"])
+            df_changes["data_decorrenza"] = pd.to_datetime(df_changes["data_decorrenza"], dayfirst=True)
             df_changes.sort_values([cfg.TAG_COMUNE, "data_decorrenza"], ascending=False, inplace=True)
             df_changes = df_changes.groupby(cfg.TAG_COMUNE)["new_denominazione_comune"].last().to_dict()
 
@@ -398,6 +389,8 @@ class AddGeographicalInfo:
     def _check_matched_comune(self, row, value, match_dict):
         # Check if the matched value is a valid comune
         # Check if new value is/was a comune
+        if value is None or not str(value).strip():
+            return match_dict
         info_new_value = get_geo_info_from_comune(comune=value, flag_find_frazioni=False)
 
         if info_new_value is None:
@@ -428,6 +421,11 @@ class AddGeographicalInfo:
         match_dict[row[self.MATCH_COLUMN]] = value
         return match_dict
 
+    def run_find_frazioni_local(self, path=None):
+        """Resolve unmatched locality names using the local OSM/ISTAT index."""
+        index_path = Path(path) if path is not None else default_localities_path()
+        return apply_locality_matches(self, LocalityIndex(index_path))
+
     def run_find_frazioni(self):
         # Run the process to find frazioni (subdivisions) using Nominatim
         geo_level = list(self.detail_level.keys())[0]
@@ -439,6 +437,10 @@ class AddGeographicalInfo:
         if self.not_match is None:
             raise Exception("Run simple match before.")
 
+        if default_localities_path().is_file():
+            self.run_find_frazioni_local()
+        if self.get_n_not_matched() == 0:
+            return
         n = self.get_n_not_matched()
         log.info(f"Needed to find {n} distinct values, we will use the open source api Nominatim that need 1 second "
                  f"between each call so it will need at least {n} seconds.")
@@ -452,7 +454,7 @@ class AddGeographicalInfo:
         match_dict = {}
         for index, row in self.not_match.iterrows():
             if (row[self.MATCH_COLUMN] is None) or (row[self.MATCH_COLUMN] == ""):
-                pass
+                continue
             if cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT in row:
                 detail = f", {row[cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT]}" or ""
             elif cfg.TAG_REGIONE + self.SUFFIX_DEFAULT in row:
@@ -483,27 +485,15 @@ class AddGeographicalInfo:
 
     @staticmethod
     def _run_query(query, n_url_read):
-        # Run a query using Google search
-        try:
-            # First Try
-            return list(
-                search(query, tld='com', num=n_url_read, lang="it", country="Italy", stop=n_url_read, pause=2.5,
-                       verify_ssl=False))
-        except Exception as e:
-            log.error('Failed to search on google tentative 1: ' + str(e))
-            try:
-                results = google_query(query, cfg.google_search_api_key, cfg.google_search_cse_id, num=n_url_read)
-                return [result['link'] for result in results]
-            except Exception as e:
-                log.error('Failed to search on google tentative 2: ' + str(e))
-                return []
+        return search_urls(query, n_url_read)
 
     def _find_info_on_page(self, url, denomination):
         # Find information on a webpage
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
         }
-        res = requests.get(url, headers=headers, verify=False)
+        res = requests.get(url, headers=headers, timeout=15)
+        res.raise_for_status()
         html_page = res.content
         soup = BeautifulSoup(html_page, 'html.parser')
         blacklist = [
@@ -539,10 +529,13 @@ class AddGeographicalInfo:
 
         # Checks
         if (geo_code != CodeLevel.DENOMINATION) or (geo_level != GeoLevel.COMUNE):
-            raise Exception("Run run_find_frazioni_on_google only to find comune by denomination.")
+            raise Exception("Run web locality matching only to find comune by denomination.")
         if self.not_match is None:
             raise Exception("Run simple match before.")
 
+        if not web_search_enabled():
+            log.info('Optional web search is not configured.')
+            return
         n = self.get_n_not_matched()
         log.info(f"Needed to find {n} distinct values, we will search those on web that need 1 second "
                  f"between each call so it will need at least {n} seconds.")
@@ -553,7 +546,7 @@ class AddGeographicalInfo:
         match_dict = {}
         for index, row in self.not_match.iterrows():
             if (row[self.MATCH_COLUMN] is None) or (row[self.MATCH_COLUMN] == ""):
-                pass
+                continue
             if cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT in row:
                 detail = f" {row[cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT]}" or ""
             elif cfg.TAG_REGIONE + self.SUFFIX_DEFAULT in row:
@@ -566,10 +559,14 @@ class AddGeographicalInfo:
             # Search on web
             urls = self._run_query(query, n_url_read)
 
+            candidates = set()
             for url in urls:
-                match_comuni = self._find_info_on_page(url, value)
-                for comune in match_comuni:
-                    match_dict = self._check_matched_comune(row, comune, match_dict)
+                try:
+                    candidates.update(self._find_info_on_page(url, value))
+                except requests.RequestException:
+                    log.warning("Unable to read a search result page.")
+            if len(candidates) == 1:
+                match_dict = self._check_matched_comune(row, next(iter(candidates)), match_dict)
         if len(match_dict) > 0:
             log.info(
                 f"Match {len(match_dict)} name that corresponds to a possible frazione of a comune from Web:\n{match_dict}")
@@ -635,7 +632,7 @@ class AddGeographicalInfo:
     def run_similarity_match(self, unique_flag: bool = False, threshold=cfg.min_acceptable_similarity):
         # Run similarity matching for unmatched values
         if unique_flag:
-            input_den = self.df[self.MATCH_COLUMN].values()
+            input_den = self.df[self.MATCH_COLUMN].values
             registry_not_matched = [a for a in self.istat_registry[self.MATCH_COLUMN] if a not in input_den]
             match_dict = self._find_match(registry_not_matched, self.get_not_matched_list(), unique=True,
                                           threshold=threshold)
@@ -645,7 +642,7 @@ class AddGeographicalInfo:
                                                       self.istat_registry[self.MATCH_COLUMN],
                                                       threshold=threshold)
         n = len(self.similarity_result)
-        if n > 1:
+        if n > 0:
             log.info(f"Match {n} name by similarity:\n{self.similarity_result}")
         else:
             log.info("No match by similarity")
@@ -784,7 +781,11 @@ def __find_coordinates_system(df, lat=None, lon=None, geometry=None):
     if italy.crs is None:
         italy.set_crs(cfg.SHAPE_CRS, inplace=True)
     italy.to_crs("epsg:4326", inplace=True)
-    test_join = gpd.tools.sjoin(test, italy, predicate='within')
+    test_join = gpd.tools.sjoin(
+        test.set_crs(italy.crs, allow_override=True),
+        italy,
+        predicate='within'
+    )
 
     if test_join.shape[0] / n_test >= 0.8:
         log.info("Found coord system: epsg:4326")
@@ -963,30 +964,7 @@ def __test_city_in_address(df, city_tag, address_tag):
 
 
 def _fetch_urls(address, n_url_read):
-    """
-    Fetch URLs for an address from Google search.
-
-    Args:
-        address (str): The address to search for.
-        n_url_read (int): The number of URLs to retrieve.
-
-    Returns:
-        list: A list of URLs where the address was found.
-    """
-    urls = []
-    try:
-        # Attempt to search via Google
-        urls = list(search(address, tld='com', num=n_url_read, lang="it", country="Italy", stop=n_url_read, pause=2.5,
-                           verify_ssl=False))
-    except Exception as e:
-        log.error(f'Failed to search on Google (attempt 1): {str(e)}')
-        try:
-            # Fallback to Google Search API if the first attempt fails
-            my_results = google_query(address, cfg.google_search_api_key, cfg.google_search_cse_id, num=n_url_read)
-            urls.extend(result['link'] for result in my_results)
-        except Exception as e:
-            log.error(f'Failed to search on Google (attempt 2): {str(e)}')
-    return urls
+    return search_urls(address, n_url_read)
 
 
 def _scrape_url_for_address(url, pattern):
@@ -1001,7 +979,8 @@ def _scrape_url_for_address(url, pattern):
         str or None: The matching address if found, otherwise None.
     """
     try:
-        res = requests.get(url, verify=False)
+        res = requests.get(url, timeout=15)
+        res.raise_for_status()
         soup = BeautifulSoup(res.content, 'html.parser')
         text = ' '.join(soup.stripped_strings)
         text = clean_htmltext(text)  # Clean up the extracted text
@@ -1016,9 +995,9 @@ def _scrape_url_for_address(url, pattern):
     return None
 
 
-def _try_replace_abbreviation_on_google(df, n_url_read, geocode):
+def _try_replace_abbreviation_on_web(df, n_url_read, geocode):
     """
-        Attempt to find and correct abbreviated street names using Google search.
+        Attempt to find and correct abbreviated street names using optional web search.
 
         Args:
             df (DataFrame): The dataframe containing the addresses to process.
@@ -1222,7 +1201,7 @@ def get_coordinates_from_address(
 
     # Handle cases where locations were not found
     if unique_addresses["location"].isna().sum() > 0:
-        unique_addresses = _try_replace_abbreviation_on_google(unique_addresses, n_url_read, geocode)
+        unique_addresses = _try_replace_abbreviation_on_web(unique_addresses, n_url_read, geocode)
         unique_addresses = _try_wrong_replace_of_apostrophe(unique_addresses, address_column, geocode)
 
     # Validate addresses against municipality, province, and region

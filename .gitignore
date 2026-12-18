@@ -1,10 +1,27 @@
+# Local environments and IDEs
+.venv/
+venv/
+.idea/
+.vscode/
+# Generated Python files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+# Local credentials
+.env
+.env.*
+!.env.example
+.google-cookie
+# Local geographic data
 /geo_ita/data_sources/
-/geo_ita/data_sources/df_comuni.pkl
-/geo_ita/data_sources/df_province.pkl
-/geo_ita/data_sources/df_regioni.pkl
-/build/
-/build/data_sources/df_comuni.pkl
-/build/data_sources/df_province.pkl
-/build/data_sources/df_regioni.pkl
+/Test/test_plot.html
 
-/build/lib/geo_ita/
+.vs/
+# Legacy generated test plots (keep usage_* documentation images)
+/Test/test_*.html
+/Test/test_*.png

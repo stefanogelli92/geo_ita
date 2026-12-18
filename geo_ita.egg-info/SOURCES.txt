@@ -9,8 +9,6 @@ Test/test_plot.py
 Test/usage_choropleth_provinciale_interactive.png
 Test/usage_choropleth_regionale.png
 Test/usage_geo_data_quality.PNG
-Test/usage_kernel_density_simple.png
-Test/usage_kernel_density_variable.png
 Test/usage_point_map_comuni.png
 geo_ita/__init__.py
 geo_ita/data.py
@@ -25,11 +23,16 @@ geo_ita/data_sources/df_comuni.pkl
 geo_ita/data_sources/df_province.pkl
 geo_ita/data_sources/df_regioni.pkl
 geo_ita/data_sources/df_variazioni_mapping.pkl
+geo_ita/src/__init__.py
 geo_ita/src/_data.py
 geo_ita/src/_data_enrichment.py
+geo_ita/src/_density.py
+geo_ita/src/_geo_data_quality.py
 geo_ita/src/_plot.py
 geo_ita/src/config.py
 geo_ita/src/definition.py
+geo_ita/src/utils.py
 test/test_data.py
 test/test_data_enrichment.py
+test/test_geo_data_quality.py
 test/test_plot.py

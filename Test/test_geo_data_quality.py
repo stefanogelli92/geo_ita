@@ -24,7 +24,7 @@ def sample_unique_by_column(df, column_name, sample_size=None):
     Returns:
         pd.DataFrame: A sampled DataFrame with unique values in the specified column.
     """
-    shuffled_df = df.sample(frac=1, random_state=None).reset_index(drop=True)
+    shuffled_df = df.sample(frac=1, random_state=42).reset_index(drop=True)
 
     unique_rows = shuffled_df.drop_duplicates(subset=[column_name])
 
@@ -34,7 +34,7 @@ def sample_unique_by_column(df, column_name, sample_size=None):
     if len(unique_rows) < sample_size:
         raise ValueError("Sample size exceeds the number of unique values in the column.")
 
-    sampled_df = unique_rows.sample(n=sample_size, random_state=None).reset_index(drop=True)
+    sampled_df = unique_rows.sample(n=sample_size, random_state=42).reset_index(drop=True)
     return sampled_df
 
 
@@ -50,7 +50,7 @@ class TestGeoDataQuality(unittest.TestCase):
         cls.df_comuni = get_df_comuni()
 
     def test_simple_run(self):
-        df = self.df_comuni.sample(40)
+        df = self.df_comuni.sample(40, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=10)
         df["geometry"] = df["points"]
@@ -156,7 +156,7 @@ class TestGeoDataQuality(unittest.TestCase):
         self.assertEqual(0, result["solved"].sum())
 
     def test_plot_result_combination(self):
-        df = self.df_comuni.sample(50)
+        df = self.df_comuni.sample(50, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=10)
         df["geometry"] = df["points"]
@@ -194,7 +194,7 @@ class TestGeoDataQuality(unittest.TestCase):
         # Create a test DataFrame with different errors
         all_df = []
         # 1. Correct
-        df = self.df_comuni.sample(5)
+        df = self.df_comuni.sample(5, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=1)
         df["geometry"] = df["points"]
@@ -209,7 +209,7 @@ class TestGeoDataQuality(unittest.TestCase):
         df = pd.DataFrame(data=[["Madrid", "Madrid", "", "Spain", Point(40.41588398208069, -3.7015212072478687)]], columns=df.columns)
 
         # 3. Missing Country
-        df = self.df_comuni.sample(2)
+        df = self.df_comuni.sample(2, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=1)
         df["geometry"] = df["points"]
@@ -221,7 +221,7 @@ class TestGeoDataQuality(unittest.TestCase):
         all_df.append(df)
 
         # 4. Missing Comune
-        df = self.df_comuni.sample(2)
+        df = self.df_comuni.sample(2, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=1)
         df["geometry"] = df["points"]
@@ -234,7 +234,7 @@ class TestGeoDataQuality(unittest.TestCase):
         all_df.append(df)
 
         # 5. Missing Coordinates
-        df = self.df_comuni.sample(2)
+        df = self.df_comuni.sample(2, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=1)
         df["geometry"] = df["points"]
@@ -247,7 +247,7 @@ class TestGeoDataQuality(unittest.TestCase):
         all_df.append(df)
 
         # 5. Wrong Coordinates
-        df = self.df_comuni.sample(2)
+        df = self.df_comuni.sample(2, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=1)
         df["geometry"] = df["points"]

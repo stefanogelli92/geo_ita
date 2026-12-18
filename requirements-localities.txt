@@ -1,0 +1,3 @@
+# Optional tools for generating the locality index.
+geopandas>=1,<2
+osmium>=4,<5

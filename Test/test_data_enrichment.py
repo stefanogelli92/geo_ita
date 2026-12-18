@@ -1,3 +1,4 @@
+import os
 from pandas.testing import assert_frame_equal, assert_series_equal
 from geopy import Point
 from geopy.distance import distance
@@ -92,7 +93,7 @@ class TestGetCityFromCoordinates(TestDataEnrichment):
 
     def test_get_city_from_coordinates_results(self):
         # Create dataset for the test
-        df = self.df_comuni.sample(20)
+        df = self.df_comuni.sample(20, random_state=42)
         df = gpd.GeoDataFrame(df, geometry="geometry")
         df["points"] = df.sample_points(size=10)
         df["geometry"] = df["points"]
@@ -113,42 +114,42 @@ class TestAddGeographicalInfo(TestDataEnrichment):
         df = self.df_comuni.copy()
         df.drop(columns=[cfg.TAG_POPOLAZIONE, cfg.TAG_SUPERFICIE], inplace=True)
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_comuni_tag(cfg.TAG_CODICE_COMUNE)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_province_tag(cfg.TAG_CODICE_PROVINCIA)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_regioni_tag(cfg.TAG_CODICE_REGIONE)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_regioni_tag(cfg.TAG_REGIONE)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_province_tag(cfg.TAG_PROVINCIA)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
-        addinfo = AddGeographicalInfo(df.sample(400))
+        addinfo = AddGeographicalInfo(df.sample(400, random_state=42))
         addinfo.set_province_tag(cfg.TAG_SIGLA)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
@@ -171,7 +172,7 @@ class TestAddGeographicalInfo(TestDataEnrichment):
     def test_bilingual_name(self):
         df = self.df_comuni.copy()
         df = df[df[cfg.TAG_COMUNE] != df[cfg.TAG_COMUNE + cfg.TAG_ITA_STRANIERA]]
-        df = df.sample(40)
+        df = df.sample(40, random_state=42)
         df[cfg.TAG_COMUNE + cfg.TAG_ITA_STRANIERA].iloc[:35] = df[cfg.TAG_COMUNE + cfg.TAG_ITA_STRANIERA].str.split(
             f"/").iloc[:35]
         df = df.explode(cfg.TAG_COMUNE + cfg.TAG_ITA_STRANIERA)
@@ -189,7 +190,7 @@ class TestAddGeographicalInfo(TestDataEnrichment):
         df = get_administrative_changes_df()
         registry = self.df_comuni
         is_comune_now = df[cfg.TAG_CODICE_COMUNE].isin(registry[cfg.TAG_CODICE_COMUNE].values)
-        df = pd.concat([df[is_comune_now].sample(40), df[~is_comune_now].sample(40)])
+        df = pd.concat([df[is_comune_now].sample(40, random_state=42), df[~is_comune_now].sample(40, random_state=42)])
         addinfo = AddGeographicalInfo(df)
         addinfo.set_comuni_tag(cfg.TAG_COMUNE)
         addinfo.run_simple_match()
@@ -217,6 +218,7 @@ class TestAddGeographicalInfo(TestDataEnrichment):
         column_test = [column.replace("_test", "") for column in result.columns if ("_test" in column) and (column.replace("_test", "") in df.columns)]
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
+    @unittest.skipUnless(os.environ.get("GEO_ITA_RUN_WEB_TESTS") == "1" and os.environ.get("GEO_ITA_BRAVE_API_KEY"), "Opt-in live web test")
     def test_run_find_frazioni_on_web(self):
         df = pd.DataFrame(data=[
             ["Lido di Ostia", "Roma", "Roma", "RM", "Lazio"],

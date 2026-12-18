@@ -3,7 +3,7 @@ import shutil
 from datetime import datetime
 import logging
 import geopandas as gpd
-import pandasdmx as sdmx
+import sdmx
 import urllib.request
 import zipfile
 from typing import Dict
@@ -170,7 +170,7 @@ def _get_double_language_mapping(df0, tag_ita, tag_foreign):
     df = df[df[tag_ita] != df[tag_foreign]]
 
     # Replace delimiters and split the foreign language names
-    df[tag_foreign] = df[tag_foreign].where(df[tag_foreign].str.contains(r'^(\w+)\/(\1)$', regex=True),
+    df[tag_foreign] = df[tag_foreign].where(df[tag_foreign].str.match(r'^(\w+)/\1$'),
                                             df[tag_foreign].str.split("/"))
 
     # Expand rows for each alternative name in the foreign language column
@@ -583,7 +583,7 @@ def _clean_denomination(series):
 
 def _update_population_info(year):
     path = root_path / Path(cfg.popolazione_comuni["path"])
-    istat = sdmx.Request('istat')
+    istat = sdmx.Client('ISTAT')
     key = dict(FREQ='A', ETA='TOTAL', SESSO="9", STACIVX="99", TIPO_INDDEM="JAN")
     params = dict(startPeriod=f'{year}-01-01', endPeriod=f'{year}-01-01')
     data = istat.data('22_289', key=key, params=params).data
