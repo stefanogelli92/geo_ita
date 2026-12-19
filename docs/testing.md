@@ -46,3 +46,9 @@ python -m pytest -q Test/unit Test/integration
 
 The legacy tests outside these directories can contact external services.
 Keep any data refresh tests on a disposable snapshot.
+
+## Distance regression tests
+
+Run `python -m pytest -q Test/unit/test_distances.py` for offline threshold,
+CRS, duplicate, chaining, blocking and population checks. The optional
+[performance benchmark](distance-benchmark.md) requires separate datasets.

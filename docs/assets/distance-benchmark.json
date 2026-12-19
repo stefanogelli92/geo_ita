@@ -1,0 +1,251 @@
+{
+  "python": "3.12.16",
+  "platform": "Linux",
+  "versions": {
+    "numpy": "1.26.4",
+    "pyproj": "3.8.0",
+    "pandas": "2.3.3",
+    "geopandas": "1.1.4",
+    "scipy": "1.17.1",
+    "psutil": "7.2.2",
+    "geographiclib": "2.1"
+  },
+  "accuracy": {
+    "3857": {
+      "legs": 864,
+      "max_error_m": 459.4340624809265,
+      "missed": 432,
+      "extra": 0
+    },
+    "32632": {
+      "legs": 864,
+      "max_error_m": 7.1723962209404135,
+      "missed": 88,
+      "extra": 16
+    },
+    "WGS84": {
+      "legs": 864,
+      "max_error_m": 2.58289389876154e-09,
+      "missed": 0,
+      "extra": 0
+    }
+  },
+  "runs": {
+    "old": [
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.35895,
+        "extra_MiB": 71.54,
+        "peak_MiB": 241.35,
+        "groups": 12333
+      },
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.47751,
+        "extra_MiB": 71.19,
+        "peak_MiB": 240.85,
+        "groups": 12333
+      },
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.499,
+        "extra_MiB": 71.09,
+        "peak_MiB": 240.5,
+        "groups": 12333
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 1.5421,
+        "extra_MiB": 95.68,
+        "peak_MiB": 300.52,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 1.44359,
+        "extra_MiB": 94.78,
+        "peak_MiB": 300.72,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 1.85337,
+        "extra_MiB": 95.86,
+        "peak_MiB": 300.06,
+        "groups": null
+      },
+      {
+        "case": "national",
+        "method": "api",
+        "rows": 32,
+        "cells": 48874545,
+        "seconds": 5.88459,
+        "extra_MiB": 930.22,
+        "peak_MiB": 1836.61,
+        "groups": null
+      }
+    ],
+    "new": [
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.10009,
+        "extra_MiB": 2.79,
+        "peak_MiB": 173.42,
+        "groups": 11533
+      },
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.09151,
+        "extra_MiB": 2.84,
+        "peak_MiB": 174.5,
+        "groups": 11533
+      },
+      {
+        "case": "groups",
+        "method": "api",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.12679,
+        "extra_MiB": 2.66,
+        "peak_MiB": 173.41,
+        "groups": 11533
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.84418,
+        "extra_MiB": 9.55,
+        "peak_MiB": 214.22,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.83474,
+        "extra_MiB": 13.63,
+        "peak_MiB": 218.11,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "api",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.79832,
+        "extra_MiB": 8.15,
+        "peak_MiB": 214.03,
+        "groups": null
+      },
+      {
+        "case": "national",
+        "method": "api",
+        "rows": 32,
+        "cells": 48874545,
+        "seconds": 1.94514,
+        "extra_MiB": 11.48,
+        "peak_MiB": 926.42,
+        "groups": null
+      }
+    ],
+    "utm": [
+      {
+        "case": "groups",
+        "method": "utm",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.0451,
+        "extra_MiB": 2.94,
+        "peak_MiB": 173.62,
+        "groups": 11534
+      },
+      {
+        "case": "groups",
+        "method": "utm",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.0235,
+        "extra_MiB": 3.1,
+        "peak_MiB": 173.94,
+        "groups": 11534
+      },
+      {
+        "case": "groups",
+        "method": "utm",
+        "rows": 18941,
+        "cells": 0,
+        "seconds": 0.01917,
+        "extra_MiB": 3.39,
+        "peak_MiB": 172.66,
+        "groups": 11534
+      },
+      {
+        "case": "regional",
+        "method": "utm",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.38711,
+        "extra_MiB": 1.48,
+        "peak_MiB": 204.98,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "utm",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.36537,
+        "extra_MiB": 1.12,
+        "peak_MiB": 205.76,
+        "groups": null
+      },
+      {
+        "case": "regional",
+        "method": "utm",
+        "rows": 426,
+        "cells": 663760,
+        "seconds": 0.37977,
+        "extra_MiB": 1.48,
+        "peak_MiB": 205.77,
+        "groups": null
+      },
+      {
+        "case": "national",
+        "method": "utm",
+        "rows": 32,
+        "cells": 48874545,
+        "seconds": 24.83548,
+        "extra_MiB": 29.21,
+        "peak_MiB": 935.46,
+        "groups": null
+      }
+    ]
+  }
+}

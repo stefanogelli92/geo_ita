@@ -49,8 +49,8 @@ similarity are weaker evidence; review proposals before using them.
 - `get_city_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
 - `get_coordinates_from_address(df: pd.DataFrame, address_column: str, comune_column: Optional[str]=None, provincia_column: Optional[str]=None, regione_column: Optional[str]=None, n_url_read: int=1, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
 - `get_address_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
-- `aggregate_point_by_distance(df: pd.DataFrame, distance_in_meters: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='aggregation_code')`
-- `get_population_nearby(df: pd.DataFrame, radius: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='population')`
+- `aggregate_point_by_distance(df: pd.DataFrame, distance_in_meters: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='aggregation_code', input_crs=None)`
+- `get_population_nearby(df: pd.DataFrame, radius: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='population', input_crs=None)`
 
 ### `GeoDataQuality`
 
@@ -78,3 +78,25 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 - `plot_choropleth_map_regionale_interactive(df: pd.DataFrame, regione_column: str, color_columns: Union[str, list, dict], **kwargs)`
 - `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=False, show_plot: bool=True, dpi: int=100)`
 - `plot_point_map_interactive(df0: pd.DataFrame, latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: str=None, info_dict: Dict[str, str]=None, title: str=None, table: bool=True, width: int=1500, height: int=800, save_path: Union[str, Path]=None, show_plot: bool=True, add_map_background: bool=False)`
+
+## Distance semantics
+
+Both distance functions write the requested output column on the input frame,
+preserving row order, duplicate rows and index labels. Group IDs start at zero
+in first appearance order. Groups are transitive. A zero threshold groups
+coincident points. The population radius must be at least 50 metres. A grid
+point contributes its entire weight to each matching query. Totals are
+truncated to whole residents after summation. Valid points outside coverage
+return zero, which does not establish that the area is uninhabited. Missing,
+non-finite or out-of-range WGS84 coordinates receive NA.
+
+Supply latitude and longitude columns together, or a point geometry column.
+For projected columns use latitude_column for y and longitude_column for x,
+e.g. `input_crs="EPSG:32632"`. A declared geometry CRS takes precedence and a
+conflicting explicit CRS raises ValueError. Unlabelled values default to WGS84
+degrees with legacy inference for typical Italian projected coordinates.
+Specify the CRS to avoid ambiguous inference. For non-points the representative
+location is the Web Mercator centroid. Pass points for precise control.
+
+The [distance benchmark](distance-benchmark.md) documents the change from
+planar distances and the limits of population estimates.

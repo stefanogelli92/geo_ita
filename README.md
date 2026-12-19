@@ -152,9 +152,13 @@ result = aggregate_point_by_distance(points, 100,
                                      longitude_column="longitude")
 ```
 
-Groups are connected components: two points can belong to the same group through a chain
-of neighbours. The current implementation uses Web Mercator; distances are approximate
-and affected by latitude.
+Groups are connected components. A chain of neighbours can link points farther
+apart than the threshold. Both grouping and `get_population_nearby` measure
+inclusive distances on the WGS84 ellipsoid. For projected x/y columns, pass
+`input_crs` explicitly. Invalid coordinates receive a missing result.
+
+[Distance benchmark](docs/distance-benchmark.md) · 18,941 pharmacy locations,
+500 m groups and population estimates using the HDX 2020 grid.
 
 ### Visualise geographic data
 

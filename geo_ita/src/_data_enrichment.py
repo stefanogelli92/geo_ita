@@ -9,8 +9,8 @@ import requests
 from valdec.decorators import validate
 from bs4 import BeautifulSoup
 import pandas as pd
-from scipy.sparse.csgraph import connected_components
-from scipy.sparse import csr_matrix
+import numpy as np
+from geo_ita.src import _distances
 import geopandas as gpd
 from geopy.geocoders import Nominatim
 from geopy.extra.rate_limiter import RateLimiter
@@ -1228,6 +1228,31 @@ def get_address_from_coordinates(
     return df
 
 
+def _metric_inputs(df, lat, lon, geometry, crs):
+    if df.empty:
+        empty = np.empty(0, dtype=int)
+        return np.empty((0, 2)), empty, empty
+    if lat is None and lon is None and geometry is None and not (
+            isinstance(df, gpd.GeoDataFrame) or "geometry" in df):
+        found, lat, lon = __find_coord_columns(df)
+        if not found:
+            raise ValueError("Supply latitude_column and longitude_column or geometry_column")
+    return _distances.coordinates(df, lat, lon, geometry, crs)
+
+
+def _assign_metric(df, column, values, positions, inverse):
+    if column in df:
+        log.warning("Overwriting column %s", column)
+    if len(positions) == len(df):
+        df[column] = values[inverse]
+    else:
+        result = pd.array(np.zeros(len(df), dtype=np.int64), dtype="Int64")
+        result[:] = pd.NA
+        result[positions] = values[inverse]
+        df[column] = result
+    return df
+
+
 @validate
 def aggregate_point_by_distance(
     df: pd.DataFrame,
@@ -1235,72 +1260,21 @@ def aggregate_point_by_distance(
     latitude_column: str = None,
     longitude_column: str = None,
     geometry_column: str = None,
-    output_column: str = "aggregation_code"
+    output_column: str = "aggregation_code",
+    input_crs=None
 ) -> pd.DataFrame:
+    """Label connected components using an inclusive WGS84 distance in metres.
+
+    Supply a geometry or latitude/longitude columns (y/x for projected data).
+    input_crs overrides inference on unlabelled data. Invalid rows receive NA.
+    The returned frame is the input with the output column assigned in place.
     """
-    Aggregates points into clusters based on a specified distance, associating points to a cluster based on their proximity.
-
-    Args:
-        df (pd.DataFrame): Input DataFrame containing latitude and longitude columns.
-        distance_in_meters (Union[int, float]): The maximum distance between points to consider them in the same cluster.
-        latitude_column (str): Column name for latitude. Optional if inferred.
-        longitude_column (str): Column name for longitude. Optional if inferred.
-        geometry_column (str): Column name for geometry. Optional if inferred.
-        output_column (str): Column name for the aggregation cluster ID.
-
-    Returns:
-        pd.DataFrame: DataFrame with an additional column indicating the aggregation cluster.
-    """
-    # Validate and prepare coordinate columns
-    if latitude_column is not None:
-        test_column_in_dataframe(df, latitude_column)
-    if longitude_column is not None:
-        test_column_in_dataframe(df, longitude_column)
-
-    if output_column in df.columns:
-        log.warning(f"Column '{output_column}' already exists in the DataFrame. It will be overwritten.")
-
-    df["key_mapping"] = range(len(df))
-
-    # Create a GeoDataFrame
-    gdf = _create_geo_dataframe(df, latitude_column, longitude_column, geometry_column)
-    gdf = gdf.to_crs(cfg.DISTANCE_MAINTAINING_CRS)  # Project to a CRS with units in meters
-
-    # Compute centroids (in case geometries are not points)
-    gdf["geometry"] = gdf["geometry"].centroid
-
-    # Create a buffer around each point
-    buffer_gdf = gdf.copy()
-    buffer_gdf["geometry"] = buffer_gdf["geometry"].buffer(distance_in_meters, cap_style=1)
-
-    # Perform a spatial join to find points within the buffer
-    joined_gdf = gpd.sjoin(gdf, buffer_gdf, predicate='within', how="left")
-    joined_gdf = joined_gdf[["key_mapping_left", "key_mapping_right"]]
-
-    # Create a sparse adjacency matrix for connected components
-    n_points = gdf.shape[0]
-    adjacency_matrix = csr_matrix(
-        (np.ones(joined_gdf.shape[0]),
-         (joined_gdf["key_mapping_left"].values, joined_gdf["key_mapping_right"].values)),
-        shape=(n_points, n_points)
-    )
-
-    # Find connected components
-    n_clusters, cluster_labels = connected_components(csgraph=adjacency_matrix, directed=False)
-
-    # Map cluster labels back to the original DataFrame
-    gdf[output_column] = cluster_labels
-    df[output_column] = df["key_mapping"].map(gdf.set_index("key_mapping")[output_column])
-
-    # Clean up and drop temporary columns
-    df.drop(columns=["key_mapping"], inplace=True)
-
-    # Logging cluster information
-    largest_cluster_size = df[output_column].value_counts().max()
-    log.info(f"Aggregated {df.shape[0]} points into {n_clusters} clusters. "
-             f"The largest cluster contains {largest_cluster_size} points.")
-
-    return df
+    if not np.isfinite(distance_in_meters) or distance_in_meters < 0:
+        raise ValueError("Distance must be finite and non-negative.")
+    points, positions, inverse = _metric_inputs(
+        df, latitude_column, longitude_column, geometry_column, input_crs)
+    values = _distances.groups(points, distance_in_meters) if len(points) else np.empty(0, dtype=int)
+    return _assign_metric(df, output_column, values, positions, inverse)
 
 
 @validate
@@ -1310,97 +1284,23 @@ def get_population_nearby(
     latitude_column: str = None,
     longitude_column: str = None,
     geometry_column: str = None,
-    output_column: str = "population"
+    output_column: str = "population",
+    input_crs=None
 ) -> pd.DataFrame:
+    """Sum grid weights within an inclusive WGS84 radius of at least 50 metres.
+
+    input_crs identifies unlabelled coordinates. The input frame receives whole
+    residents, zero for valid points without cells and NA for invalid points.
+    The grid loader may download data on first use.
     """
-    Calculate the total population within a specified radius for each point in the dataset.
-
-    Parameters:
-    - df (pd.DataFrame): Input DataFrame containing points with latitude and longitude.
-    - radius (Union[int, float]): Radius (in meters) to search for population data.
-    - latitude_column (str): Name of the latitude column in the input DataFrame.
-    - longitude_column (str): Name of the longitude column in the input DataFrame.
-    - geometry_column (str): Name of the geometry column in the input DataFrame.
-    - output_column (str): Name of the output column containing the population data.
-
-    Returns:
-    - pd.DataFrame: DataFrame with an additional column 'n_residents' representing the population.
-    """
-    MIN_RADIUS = 50
-    if radius < MIN_RADIUS:
-        raise ValueError(f"Radius must be at least {MIN_RADIUS} meters.")
-
-    # Load high-resolution population dataset
-    population_df = get_high_resolution_population_density_df()
-
-    # Assign unique identifiers for input DataFrame
-    df["key_mapping"] = range(len(df))
-
-    if output_column in df.columns:
-        log.warning(f"Column '{output_column}' already exists in the DataFrame. It will be overwritten.")
-
-    # Convert input DataFrame to GeoDataFrame
-    points_gdf = _create_geo_dataframe(df, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)[
-        ["key_mapping", "geometry"]]
-    points_gdf = points_gdf.to_crs(cfg.HIGH_RESOLUTION_CRS)  # Convert to df_population metric projections
-
-    # Filter population data before transformations (step 1 one big box)
-    lat_margin = (2 * radius / 110540)
-    lon_margin = (2 * radius / 111320)
-    min_x = points_gdf["geometry"].x.min() - lon_margin
-    max_x = points_gdf["geometry"].x.max() + lon_margin
-    min_y = points_gdf["geometry"].y.min() - lat_margin
-    max_y = points_gdf["geometry"].y.max() + lat_margin
-
-    population_df = population_df[
-        (population_df["Lon"] >= min_x) &
-        (population_df["Lon"] <= max_x) &
-        (population_df["Lat"] >= min_y) &
-        (population_df["Lat"] <= max_y)
-        ]
-
-    # Filter population data before transformations (step 2 small boxes)
-    if points_gdf.shape[0] < 10000:
-        population_df["filter"] = False
-        for index, row in points_gdf.iterrows():
-            pos = (population_df["Lat"].between(row["geometry"].y - lat_margin, row["geometry"].y + lat_margin) &
-                   population_df["Lon"].between(row["geometry"].x - lon_margin, row["geometry"].x + lon_margin))
-            population_df.loc[pos, "filter"] = True
-        population_df = population_df[population_df["filter"]]
-        population_df.drop(columns=["filter"], inplace=True)
-
-    points_gdf = points_gdf.to_crs(epsg=3857)  # Convert to metric projection for accurate distance calculations
-
-    # Convert population dataset to GeoDataFrame
-    log.debug("Start Creating GeoDataframe")
-    start = datetime.now()
-    population_df = gpd.GeoDataFrame(
-        population_df.drop(["Lon", "Lat"], axis=1),
-        crs=cfg.HIGH_RESOLUTION_CRS,
-        geometry=gpd.points_from_xy(population_df["Lon"], population_df["Lat"])
-    ).to_crs(epsg=3857)
-    end = datetime.now()
-    log.debug(f"Creating GeoDataframe ended in {end - start}.")
-
-    # Create buffer around each point
-    points_gdf["geometry"] = points_gdf["geometry"].buffer(radius, cap_style=1)
-
-    # Perform spatial join to aggregate population within the radius
-    log.info("Start Merging input data with population df")
-    population_df = gpd.sjoin(population_df, points_gdf, predicate="within", how="inner")
-    population_df = (
-        population_df.groupby("key_mapping")["Population"].sum()
-    )
-    end = datetime.now()
-    log.info(f"Merging input data with population df ended in {end - start}")
-
-    # Map population data back to the original DataFrame
-    df[output_column] = df["key_mapping"].map(population_df).fillna(0).astype(int)
-
-    # Drop temporary columns
-    df.drop(columns=["key_mapping"], inplace=True)
-
-    return df
+    if not np.isfinite(radius) or radius < 50:
+        raise ValueError("Radius must be at least 50 meters and finite.")
+    points, positions, inverse = _metric_inputs(
+        df, latitude_column, longitude_column, geometry_column, input_crs)
+    values = np.empty(0, dtype=int)
+    if len(points):
+        values = _distances.population(points, radius, get_high_resolution_population_density_df())
+    return _assign_metric(df, output_column, values, positions, inverse)
 
 
 def _get_margins(filter_comune=None,
