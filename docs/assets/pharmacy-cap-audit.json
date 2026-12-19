@@ -1,0 +1,52 @@
+{
+  "archive_sha256": "527713cfb3870c13d0f36b72de66a355416e3cadb519aa2536859af0e7fb7216",
+  "pharmacy_sha256": "982276362f32135e70fff7f3dc154c21e37dca45c3293a1173fedc023e84cc3f",
+  "rows": 8458,
+  "invalid": 0,
+  "duplicate": 0,
+  "registry": 7896,
+  "covered": 7893,
+  "missing_codes": [
+    "018082",
+    "024027",
+    "024071"
+  ],
+  "extra_codes": [
+    "024129"
+  ],
+  "multicaps": 42,
+  "caps": 4671,
+  "unique_caps": 4121,
+  "pharmacy_comparison": {
+    "active": {
+      "unique_agreement": 14415,
+      "unknown_cap": 556,
+      "incompatible": 762,
+      "shared_agreement": 4650,
+      "no_reference": 401
+    },
+    "locality_disagreement": {
+      "shared_agreement": 27,
+      "incompatible": 16,
+      "unique_agreement": 44,
+      "unknown_cap": 4
+    },
+    "locality_comparison": {
+      "both": 8,
+      "neither": 7,
+      "reference_only": 63,
+      "prediction_only": 9,
+      "unknown": 4
+    },
+    "unresolved_name": {
+      "unique_agreement": 61,
+      "shared_agreement": 27,
+      "unknown_cap": 4,
+      "incompatible": 7
+    },
+    "unresolved_unique_cap": {
+      "unique_agreement": 61,
+      "incompatible": 1
+    }
+  }
+}

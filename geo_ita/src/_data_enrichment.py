@@ -56,6 +56,9 @@ class AddGeographicalInfo:
         self.df = None
         self.istat_registry = None
         self.not_match = None
+        # Sparse provenance for non-direct matches, indexed by distinct input.
+        # Full diagnostics are built only when requested.
+        self._match_steps = {}
         self._blocked_approximate_rows = set()
         self._ambiguous_identity_rows = set()
         self._lookup = None
@@ -107,6 +110,9 @@ class AddGeographicalInfo:
         if not self.detail_level:
             raise ValueError("No detail level set for matching.")
 
+        # Sparse provenance for non-direct matches, indexed by distinct input.
+        # Full diagnostics are built only when requested.
+        self._match_steps = {}
         self._blocked_approximate_rows = set()
         self._ambiguous_identity_rows = set()
         self.similarity_result = {}
@@ -180,6 +186,7 @@ class AddGeographicalInfo:
                 # A current ambiguity cannot be overridden by a weaker alias.
                 continue
             value = row[self.MATCH_COLUMN]
+            method = "historical_code"
             candidates = set()
             if history is not None and kind == CodeLevel.CODE and not direct:
                 resolve = history.resolve_code if level == GeoLevel.COMUNE else history.resolve_province
@@ -189,13 +196,16 @@ class AddGeographicalInfo:
             elif kind == CodeLevel.DENOMINATION:
                 old_codes = historic_names.get(value, set())
                 if old_codes:
+                    method = "historical_name"
                     self._blocked_approximate_rows.add(i)
                     if None in old_codes:
+                        self._match_steps[i] = (None, None, "uncertain_history")
                         continue
                     candidates = {lookup.key_by_code[c] for c in old_codes if c in lookup.key_by_code}
                 elif not direct:
                     # Relaxed spellings are a set of candidates, not a dict
                     # that silently overwrites colliding names.
+                    method = "simplified_name"
                     candidates = lookup.simple.get(simplify_name(value), set())
                     if candidates:
                         self._blocked_approximate_rows.add(i)
@@ -204,6 +214,9 @@ class AddGeographicalInfo:
                 self._ambiguous_identity_rows.add(i)
             if (key := lookup.unique(compatible)) is not None:
                 self.df.at[i, self.MATCH_COLUMN] = key
+                self._match_steps[i] = (method, None, None)
+            elif candidates and not compatible:
+                self._match_steps[i] = (None, None, "context_conflict")
         self._check_non_match(lookup.context.all_keys)
         log.info("Matched %d of %d distinct input rows", len(self.df) - len(self.not_match), len(self.df))
 
@@ -273,7 +286,7 @@ class AddGeographicalInfo:
             comune = clean_denomination_text_value(comune)
         return comune
 
-    def _check_matched_comune(self, row, value, match_dict):
+    def _check_matched_comune(self, row, value, match_dict, method="nominatim"):
         if is_missing(value) or not self._lookup:
             return match_dict
         candidates = self._lookup.candidates(value, CodeLevel.DENOMINATION)
@@ -281,6 +294,7 @@ class AddGeographicalInfo:
         if key is not None and row.name in self.df.index:
             if self.df.at[row.name, self.MATCH_COLUMN] not in self._lookup.context.all_keys:
                 self.df.at[row.name, self.MATCH_COLUMN] = key
+                self._match_steps[row.name] = (method, None, None)
                 match_dict[row[self.MATCH_COLUMN]] = self._lookup.label[key]
         return match_dict
 
@@ -289,8 +303,10 @@ class AddGeographicalInfo:
         index_path = Path(path) if path is not None else default_localities_path()
         return apply_locality_matches(self, LocalityIndex(index_path))
 
-    def run_find_frazioni(self):
-        # Run the process to find frazioni (subdivisions) using Nominatim
+    def run_find_frazioni(self, *, allow_external_services=False):
+        """Use local places first. Only explicit opt-in permits Nominatim."""
+        if not isinstance(allow_external_services, bool):
+            raise TypeError("allow_external_services must be a boolean")
         geo_level = list(self.detail_level.keys())[0]
         geo_code = list(self.detail_level.values())[0][1]
 
@@ -300,8 +316,12 @@ class AddGeographicalInfo:
         if self.not_match is None:
             raise Exception("Run simple match before.")
 
+        if self.not_match.empty:
+            return
         if default_localities_path().is_file():
             self.run_find_frazioni_local()
+        if not allow_external_services:
+            return
         if not any(i not in self._blocked_approximate_rows and self._lookup.context.allowed(row)
                    for i, row in self.not_match.iterrows()):
             return
@@ -434,11 +454,45 @@ class AddGeographicalInfo:
                 except requests.RequestException:
                     log.warning("Unable to read a search result page.")
             if len(candidates) == 1:
-                match_dict = self._check_matched_comune(row, next(iter(candidates)), match_dict)
+                match_dict = self._check_matched_comune(row, next(iter(candidates)), match_dict, "web")
         if len(match_dict) > 0:
             log.info(
                 f"Match {len(match_dict)} name that corresponds to a possible frazione of a comune from Web:\n{match_dict}")
             _ = self._check_non_match(self.istat_registry[self.MATCH_COLUMN].unique())
+
+    def _diagnostic_rows(self):
+        level, (source, kind) = next(iter(self.detail_level.items()))
+        for i, row in self.df.iterrows():
+            key = row[self.MATCH_COLUMN]
+            method, score, reason = self._match_steps.get(i, (None, None, None))
+            if key in self._lookup.context.all_keys:
+                if method is None:
+                    if kind == CodeLevel.CODE:
+                        method = "code"
+                    elif kind == CodeLevel.SIGLA:
+                        method = "abbreviation"
+                    else:
+                        label = self._lookup.label[key]
+                        raw = row[source]
+                        if raw == label:
+                            method = "exact"
+                        elif normalize_name(raw) != normalize_name(label):
+                            method = "alias"
+                        else:
+                            method = "normalized"
+                yield method, "matched", score, None
+            elif i in self._ambiguous_identity_rows:
+                yield None, "ambiguous", None, "multiple_candidates"
+            elif reason == "multiple_localities":
+                yield None, "ambiguous", None, reason
+            elif reason:
+                yield None, "unresolved", None, reason
+            elif not self._lookup.context.allowed(row):
+                yield None, "unresolved", None, "unknown_or_conflicting_context"
+            elif self._lookup.candidates(key, kind):
+                yield None, "unresolved", None, "context_conflict"
+            else:
+                yield None, "unresolved", None, "no_match"
 
     @validate
     def get_result(
@@ -446,12 +500,14 @@ class AddGeographicalInfo:
         add_missing: bool = False,
         drop_not_match: bool = False,
         suffix: Optional[str] = None,
-        handle_duplicate_column: str = "error"
+        handle_duplicate_column: str = "error",
+        include_diagnostics: bool = False
     ) -> pd.DataFrame:
         """
         Get the result dataframe after matching.
 
         Args:
+            include_diagnostics (bool): Add method, status, score and reason.
             add_missing (bool): Whether to add missing values to the result.
             drop_not_match (bool): Whether to drop non-matching values from the result.
             suffix (str): The suffix to add to the result columns.
@@ -471,9 +527,22 @@ class AddGeographicalInfo:
 
         join_columns = [name for name, code in self.detail_level.values()]
         original_index = self.original_df.index
-        original = self.original_df.merge(self.df[[self.MATCH_COLUMN] + join_columns],
+        mapping = self.df[[self.MATCH_COLUMN] + join_columns]
+        if include_diagnostics:
+            diagnostics = [name + (suffix or "") for name in
+                           ("match_method", "match_status", "match_score", "match_reason")]
+            if set(diagnostics).intersection(self.original_df.columns):
+                raise ValueError("Diagnostic column already exists. Choose a different suffix.")
+            details = pd.DataFrame(list(self._diagnostic_rows()), columns=diagnostics, index=mapping.index)
+            details[diagnostics[2]] = details[diagnostics[2]].astype("Float64")
+            mapping = pd.concat([mapping, details], axis=1)
+        original = self.original_df.merge(mapping,
                                           on=join_columns, how="left", validate="many_to_one")
         original.index = original_index
+        if include_diagnostics:
+            missing = original[diagnostics[1]].isna()
+            original.loc[missing, diagnostics[1]] = "missing"
+            original.loc[missing, diagnostics[3]] = "missing_input"
         output_columns = [c for c in self.OUTPUT_COLUMNS if c in self.istat_registry]
         registry = self.istat_registry[[self.MATCH_COLUMN] + output_columns].copy()
 
@@ -486,6 +555,8 @@ class AddGeographicalInfo:
         result = original.merge(registry, on=self.MATCH_COLUMN, how=how, validate="many_to_one")
         if how == "left" and len(result) == len(original_index):
             result.index = original_index
+        if include_diagnostics and how == "outer":
+            result[diagnostics[1]] = result[diagnostics[1]].fillna("registry_only")
         result.drop(columns=[self.MATCH_COLUMN], inplace=True)
         return result
 
@@ -497,6 +568,7 @@ class AddGeographicalInfo:
             raise ValueError("Similarity matching requires denominations.")
         self.similarity_result = {}
         self._similarity_rows = {}
+        self._similarity_scores = {}
         already_used = set(self.df[self.MATCH_COLUMN]) if unique_flag else set()
         cache = {}
         proposed = {}
@@ -533,6 +605,7 @@ class AddGeographicalInfo:
                 continue
             self.similarity_result[value] = (self._lookup.label[key], score)
             self._similarity_rows[i] = (value, key)
+            self._similarity_scores[i] = score
         log.info("Found %d similarity suggestions", len(self.similarity_result))
 
     def get_similarity_result(self):
@@ -545,6 +618,7 @@ class AddGeographicalInfo:
             if (self.df.at[i, self.MATCH_COLUMN] == value and
                     key in self._lookup.context.allowed(self.df.loc[i])):
                 self.df.at[i, self.MATCH_COLUMN] = key
+                self._match_steps[i] = ("fuzzy", self._similarity_scores[i], None)
         self._check_non_match(self._lookup.context.all_keys)
 
     @validate
@@ -563,6 +637,7 @@ class AddGeographicalInfo:
             key = self._lookup.unique(self._lookup.compatible(candidates, row))
             if key:
                 self.df.at[i, self.MATCH_COLUMN] = key
+                self._match_steps[i] = ("manual", None, None)
         self._check_non_match(self._lookup.context.all_keys)
 
 
@@ -674,7 +749,7 @@ def __find_coordinates_system(df, lat=None, lon=None, geometry=None):
 
 # @validate
 def get_geo_info_from_comune(comune: str, provincia: str = None, regione: str = None,
-                             flag_find_frazioni: bool = True) -> Dict[str, str]:
+                             flag_find_frazioni: bool = True, *, allow_external_services: bool = False) -> Dict[str, str]:
     df = pd.DataFrame(data=[[comune, provincia, regione]], columns=["comune", "provincia", "regione"])
     addInfo = AddGeographicalInfo(df)
     addInfo.set_comuni_tag("comune")
@@ -684,7 +759,7 @@ def get_geo_info_from_comune(comune: str, provincia: str = None, regione: str = 
         addInfo.set_regioni_tag("regione")
     addInfo.run_simple_match()
     if flag_find_frazioni and addInfo.detail_level[GeoLevel.COMUNE][1] == CodeLevel.DENOMINATION:
-        addInfo.run_find_frazioni()
+        addInfo.run_find_frazioni(allow_external_services=allow_external_services)
     df = addInfo.get_result()
     if df[cfg.TAG_COMUNE].values[0] != df[cfg.TAG_COMUNE].values[0]:
         log.warning(f"Unable to find the city {comune}")

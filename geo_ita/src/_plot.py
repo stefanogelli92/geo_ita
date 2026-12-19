@@ -5,7 +5,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from bokeh.io import output_file, show
-from matplotlib.cm import get_cmap
+from matplotlib.pyplot import get_cmap
 from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter
 from matplotlib.axes import Axes
@@ -27,7 +27,7 @@ from bokeh.models import (
     CategoricalColorMapper, NumberFormatter, NumeralTickFormatter, Plot
 )
 from valdec.decorators import validate
-import xyzservices.providers as xyz
+from geo_ita.src._map_background import add_background
 
 import geo_ita.src.config as cfg
 from geo_ita.src._data import get_df
@@ -274,11 +274,13 @@ def _prepare_choropleth_data(df0, geo_column, geo_level):
     elif geo_level == GeoLevel.REGIONE:
         geo_inf.set_regioni_tag(geo_column)
     geo_inf.run_simple_match()
-    if geo_level == GeoLevel.COMUNE:
+    if geo_level == GeoLevel.COMUNE and geo_inf.detail_level[geo_level][1] == CodeLevel.DENOMINATION:
         geo_inf.run_find_frazioni()
         geo_inf.run_similarity_match(unique_flag=False)
         geo_inf.accept_similarity_result()
     df = geo_inf.get_result(handle_duplicate_column="overwrite", drop_not_match=True)
+    if len(df) < len(df0):
+        logger.warning("Map excludes %d of %d unmatched rows", len(df0) - len(df), len(df0))
     return df
 
 
@@ -608,7 +610,7 @@ def _plot_bokeh_choropleth_map(
                                                "y": [],
                                                "color": [],
                                                "factor": []})
-    legend_image = p.circle(x="x", y="y", size=0, fill_color="color", legend_field="factor", line_width=0,
+    legend_image = p.scatter(x="x", y="y", size=0, fill_color="color", legend_field="factor", line_width=0,
                             source=source_legend)
     p.legend.title = list(dict_values.values())[0]
     p.legend.title_text_font_size = "20px"
@@ -697,7 +699,8 @@ def _plot_bokeh_choropleth_map(
         output_file(save_path, mode='inline')
         save(plot)
     if show_plot:
-        show(plot)
+        from bokeh.resources import INLINE
+        show(plot, resources=INLINE)
 
     return plot
 
@@ -722,7 +725,7 @@ def plot_point_map(
     marker_size: int = 6,
     marker_alpha: float = 1,
     save_path: Union[str, Path] = None,
-    add_map_background: bool = True,
+    add_map_background: bool = False,
     show_plot: bool = True,
     dpi: int = 100
 ) -> Axes:
@@ -748,7 +751,7 @@ def plot_point_map(
         marker_size (int, optional): Size of the points. Defaults to 6.
         marker_alpha (float, optional): Transparency of the points. Defaults to 0.7.
         save_path (Union[str, Path], optional): Path to save the plot. Defaults to None.
-        add_map_background (bool, optional): Whether to add a map background. Defaults to True.
+        add_map_background (bool, optional): Fetch online map tiles. Defaults to False.
         show_plot (bool, optional): Whether to display the plot. Defaults to True.
         dpi (int, optional): Resolution of the saved plot. Defaults to 100.
 
@@ -879,7 +882,8 @@ def plot_point_map_interactive(
     width: int = 1500,
     height: int = 800,
     save_path: Union[str, Path] = None,
-    show_plot: bool = True
+    show_plot: bool = True,
+    add_map_background: bool = False
 ) -> Plot:
     """
     Plots an interactive point map based on the provided DataFrame and filters.
@@ -906,12 +910,12 @@ def plot_point_map_interactive(
     """
     margins, shape = _get_margins(filter_comune=filter_comune,
                                   filter_provincia=filter_provincia,
-                                  filter_regione=filter_regione)
+                                  filter_regione=filter_regione, crs=cfg.OPENSTREETMAP_CRS)
 
     plot = figure(x_range=(margins[0][0], margins[0][1]),
                   y_range=(margins[1][0], margins[1][1]),
                   x_axis_type="mercator", y_axis_type="mercator", width=width, height=height)
-    plot.add_tile(xyz.CartoDB.Positron)
+    add_background(plot, shape, add_map_background)
 
     if title is not None:
         plot.title.text = title
@@ -925,7 +929,7 @@ def plot_point_map_interactive(
         longitude_column = "geo_ita_lon"
     df[latitude_column] = df.geometry.y
     df[longitude_column] = df.geometry.x
-    df = df.to_crs({'init': cfg.OPENSTREETMAP_CRS})
+    df = df.to_crs(cfg.OPENSTREETMAP_CRS)
     if filter_regione or filter_comune or filter_provincia:
         df = gpd.tools.sjoin(df, shape, predicate='within')
 
@@ -980,14 +984,14 @@ def plot_point_map_interactive(
         fill_color = "lime"
 
     if legend:
-        plot1 = plot.circle(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
+        plot1 = plot.scatter(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
                             legend_field=color_column,
                             source=source)
         plot.legend.title = color_column
         plot.legend.title_text_font_size = "20px"
         plot.legend.title_text_font_style = "bold"
     else:
-        plot1 = plot.circle(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
+        plot1 = plot.scatter(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
                             source=source)
 
     tooltips1 = []
@@ -1021,7 +1025,8 @@ def plot_point_map_interactive(
         save(p)
     if show_plot:
         if save_path is None:
-            show(p)
+            from bokeh.resources import INLINE
+            show(p, resources=INLINE)
         else:
             os.startfile(save_path)
     return p
@@ -1044,7 +1049,7 @@ def plot_density_map(
     title: Optional[str] = None,
     title_size: float = 20,
     save_path: Union[str, Path] = None,
-    add_map_background: bool = True,
+    add_map_background: bool = False,
     show_plot: bool = True,
     dpi: int = 100
 ) -> Axes:
@@ -1067,7 +1072,7 @@ def plot_density_map(
         title (str, optional): Title of the plot. Defaults to None.
         title_size (float, optional): Font size for the title. Defaults to 20.
         save_path (Union[str, Path], optional): Path to save the plot. Defaults to None.
-        add_map_background (bool, optional): Whether to add a map background. Defaults to True.
+        add_map_background (bool, optional): Fetch online map tiles. Defaults to False.
         show_plot (bool, optional): Whether to display the plot. Defaults to True.
         dpi (int, optional): Resolution of the saved plot. Defaults to 100.
 

@@ -6,8 +6,6 @@ The library combines official administrative data with methods for resolving inc
 location names, checking geographic hierarchies, enriching tabular datasets and visualising
 territorial information.
 
-![Tests](https://github.com/stefanogelli92/geo_ita/actions/workflows/tests.yml/badge.svg?branch=dev)
-
 ## Capabilities
 
 | Module | What it provides |
@@ -49,6 +47,8 @@ Unresolved records and disagreements require review.
 
 [Benchmark methodology, real record examples and reproduction instructions](docs/benchmark-pharmacies.md).
 
+[Exploratory postal code audit](docs/cap-audit.md) compares a separate CAP source with the registry. CAP does not affect the results above.
+
 ## Installation and data
 
 The project is maintained on the `dev` branch. Python 3.12 is the tested development environment. A clean, independently verified
@@ -67,14 +67,16 @@ python -m pip install -r requirements.txt
 Run examples from the repository root. The current source expects prepared data under
 `geo_ita/data_sources/`; these files are not tracked in Git. Keep your existing trusted
 local data directory. A fresh clone alone is not sufficient for dataset-dependent examples. The benchmark uses a locally prepared 2026 snapshot (7,896 municipalities, 110 provinces, 20 regions). Results depend on the snapshot installed locally.
-The legacy `update_data_istat()` function can refresh local data but is not yet verified
+The `update_data_istat()` function can refresh local data but is not yet verified
 as a complete fresh-install bootstrap. Do not run it over your only copy of the datasets.
 
 Locality matching can use an optional offline index built from OpenStreetMap place
 nodes and the local ISTAT municipality boundaries. See [locality setup](docs/localities.md).
-No Google API or Google scraping is used. Web-assisted matching is optional and disabled
-unless `GEO_ITA_BRAVE_API_KEY` is configured. Nominatim geocoding still uses an external
-service; respect its usage policy and avoid sending sensitive addresses without authorization.
+Matching, quality checks and map backgrounds run offline by default with
+prepared data. No Google API is used. Online locality lookup requires
+explicit opt-in. Address geocoding, reverse geocoding, explicit web searches
+and data downloads still use external services. See [offline settings and
+diagnostics](docs/quality-offline.md) before processing confidential data.
 
 ## Quick examples
 
@@ -102,6 +104,7 @@ matcher.run_similarity_match()
 print(matcher.get_similarity_result())  # Review before accepting
 # matcher.accept_similarity_result()
 result = matcher.get_result()
+# Optional: matcher.get_result(include_diagnostics=True)
 ```
 
 The matching workflow supports official codes, bilingual names, administrative changes,
@@ -126,8 +129,9 @@ quality.set_comuni_tag("city")
 quality.set_province_tag("province")
 quality.set_regioni_tag("region")
 quality.start_check()
-warnings = quality.get_results()
-print(warnings)
+warnings = quality.get_results()  # one row per flagged input record
+print(quality.get_summary())
+print(quality.get_results(distinct=True))  # includes affected_rows
 # quality.plot_result()
 ```
 

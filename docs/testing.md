@@ -3,13 +3,13 @@
 ## Offline regression suite
 
 ```bash
-python -m pip install -r requirements-test.txt
+python -m pip install -r requirements.txt -r requirements-test.txt
 python -m pytest -q Test/unit
 ```
 
 The new `Test/unit/` suite does not download data, call external APIs, or open plots.
 It checks utility behaviour, source compilation, security regressions, locality matching with synthetic registries, spatial joins with synthetic geometries, and mocked web search.
-GitHub Actions runs this suite on Python 3.10 and 3.11.
+Run locally on Python 3.12.
 
 ## Existing integration suite
 
@@ -22,8 +22,7 @@ python -m unittest discover -s Test -p test_data_enrichment.py
 ```
 
 The legacy web-search test is skipped unless both `GEO_ITA_RUN_WEB_TESTS=1` and `GEO_ITA_BRAVE_API_KEY` are set. Some other legacy tests access live services and some update local data. Review them before
-running; back up `geo_ita/data_sources/`. The integration suite is not run automatically
-by the offline workflow.
+running; back up `geo_ita/data_sources/`. The default pytest configuration selects Test/unit only.
 
 ## Local integration checks (no external calls)
 
@@ -34,17 +33,16 @@ python -m pip install -r requirements.txt -r requirements-test.txt
 python -m pytest -q Test/integration
 ```
 
-The three checks exercise the actual public locality matcher with the real registry,
-data quality and distance grouping. The two optional real-boundary checks in
-`Test/unit/` skip on source-only clones. Legacy destructive refresh tests require
-`GEO_ITA_RUN_DATA_UPDATE_TESTS=1`; use only on a disposable data copy.
+The integration suite uses the prepared ISTAT registry, geometry and history.
+Use the 2026 reference for the historical regression fixtures. The offline
+tests exercise context conflicts, duplicate and null rows, an explicit mock
+geocoder, inline HTML reports, the local map outline and diagnostic columns.
+Two real-boundary checks in Test/unit skip when the data is absent.
+Run all local checks from the repository root with:
 
-## Next validation pass
+```bash
+python -m pytest -q Test/unit Test/integration
+```
 
-- Rebuild and install a wheel in a clean environment.
-- Verify the source-only data bootstrap and record dataset versions.
-- Replace live service calls in unit tests with mocked responses.
-- Expand deterministic fixtures to the full matching and data quality pipeline.
-- Build the national locality index and validate coverage, homonyms and accuracy on real data.
-- Verify PBF ingestion with a small real extract.
-- Verify public examples and legacy tests against the installed package.
+The legacy tests outside these directories can contact external services.
+Keep any data refresh tests on a disposable snapshot.

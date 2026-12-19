@@ -81,11 +81,19 @@ def apply_locality_matches(matcher, index):
             continue
         keys = {key_by_code[c] for c in candidate_codes} & context.allowed(row)
         if len(keys) != 1:
+            if hasattr(matcher, "_match_steps"):
+                if len(keys) > 1:
+                    matcher._match_steps[i] = (None, None, "multiple_localities")
+                    matcher._blocked_approximate_rows.add(i)
+                else:
+                    matcher._match_steps[i] = (None, None, "context_conflict")
             continue
         key = next(iter(keys))
         if pd.isna(key) or not str(key).strip() or key_counts.get(key, 0) != 1:
             continue
         matcher.df.at[i, match] = key
+        if hasattr(matcher, "_match_steps"):
+            matcher._match_steps[i] = ("locality", None, None)
         updated += 1
     matcher._check_non_match(registry_keys.unique())
     log.info("Offline locality lookup matched %d distinct input rows", updated)

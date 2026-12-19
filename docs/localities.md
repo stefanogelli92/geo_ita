@@ -34,8 +34,7 @@ ISTAT datasets. It does replace the generated index when rerun.
 The PBF importer reads **named place nodes only**, not place ways or relations. It uses
 `name`, `name:it`, `alt_name`, `loc_name` and `official_name`. Points on borders or in
 overlapping municipalities are not assigned. The CSV retains source OSM node IDs.
-No national index is shipped with this update; coverage and accuracy need to be measured
-against real Italian data.
+The [pharmacy benchmark](benchmark-pharmacies.md) reports results for one national index.
 
 ## Use it
 
@@ -61,10 +60,11 @@ only if the locality index and supplied context identify one candidate.
 Context refers to the current registry; outdated province abbreviations may
 therefore leave a record unresolved.
 
-The existing `run_find_frazioni()` method automatically tries the local index if present,
-then uses Nominatim for remaining cases. For strictly offline matching, call
-`run_find_frazioni_local()` instead. Review similarity suggestions before accepting them.
-Manual corrections remain available.
+By default `run_find_frazioni()` uses the index if present and otherwise
+leaves records unmatched. To explicitly permit Nominatim after local lookup,
+use `run_find_frazioni(allow_external_services=True)`. The dedicated
+`run_find_frazioni_local(path)` requires the index file. Data quality
+has its own opt-in. See [offline defaults](quality-offline.md).
 
 ## Optional web search
 

@@ -15,7 +15,7 @@ from valdec.decorators import validate
 import pandas as pd
 import numpy as np
 from shapely import Point
-import xyzservices.providers as xyz
+from geo_ita.src._map_background import add_background
 
 from geo_ita.src._administrative_history import normalize_code
 from geo_ita.src._data_enrichment import AddGeographicalInfo, get_city_from_coordinates, _create_geo_dataframe, _get_margins
@@ -36,22 +36,26 @@ class GeoDataQuality:
 
     @validate
     def __init__(self, df: pd.DataFrame):
-        self.original_df = df
+        # Adding geometry to a private view must never change the caller's columns.
+        self._source = df.copy(deep=False)
+        self.original_df = self._source
+        self._row_groups = None
+        self._counts = None
         self.unique_key_column = None
         self.italy_name = "italy"
         self.detail_level = {}
 
     @validate
     def set_unique_key_column(self, column_name: str):
-        test_column_in_dataframe(self.original_df, column_name)
-        if not self.original_df[column_name].is_unique:
+        test_column_in_dataframe(self._source, column_name)
+        if not self._source[column_name].is_unique:
             raise Exception("Insert a column with unique values.")
         self.unique_key_column = column_name
 
     @validate
     def set_comuni_tag(self, column_name: str):
-        test_column_in_dataframe(self.original_df, column_name)
-        code_level = infer_geographical_category(list(self.original_df[column_name].unique()))
+        test_column_in_dataframe(self._source, column_name)
+        code_level = infer_geographical_category(list(self._source[column_name].unique()))
         if code_level == CodeLevel.SIGLA:
             raise Exception(f"Found values in {column_name} similar to Province Sigla. "
                             f"Check the column name passed and the values on columns.")
@@ -59,14 +63,14 @@ class GeoDataQuality:
 
     @validate
     def set_province_tag(self, column_name: str):
-        test_column_in_dataframe(self.original_df, column_name)
-        code_level = infer_geographical_category(list(self.original_df[column_name].unique()))
+        test_column_in_dataframe(self._source, column_name)
+        code_level = infer_geographical_category(list(self._source[column_name].unique()))
         self.detail_level[GeoLevel.PROVINCIA] = (column_name, code_level)
 
     @validate
     def set_regioni_tag(self, column_name: str):
-        test_column_in_dataframe(self.original_df, column_name)
-        code_level = infer_geographical_category(list(self.original_df[column_name].unique()))
+        test_column_in_dataframe(self._source, column_name)
+        code_level = infer_geographical_category(list(self._source[column_name].unique()))
         if code_level == CodeLevel.SIGLA:
             raise Exception(f"Found values in {column_name} similar to Province Sigla. "
                             f"Check the column name passed and the values on columns.")
@@ -74,7 +78,7 @@ class GeoDataQuality:
 
     @validate
     def set_country_tag(self, column_name: str):
-        test_column_in_dataframe(self.original_df, column_name)
+        test_column_in_dataframe(self._source, column_name)
         self.detail_level[GeoLevel.COUNTRY] = (column_name, CodeLevel.DENOMINATION)
 
     @validate
@@ -85,23 +89,20 @@ class GeoDataQuality:
             geometry_column: Optional[str] = None,
     ):
         if longitude_column is not None:
-            test_column_in_dataframe(self.original_df, latitude_column)
-            test_column_in_dataframe(self.original_df, longitude_column)
+            test_column_in_dataframe(self._source, latitude_column)
+            test_column_in_dataframe(self._source, longitude_column)
         else:
-            test_column_in_dataframe(self.original_df, geometry_column)
+            test_column_in_dataframe(self._source, geometry_column)
 
         # Create point column
         if longitude_column is not None:
-            self.original_df[self.POINT_COLUMN + "_x"] = pd.to_numeric(self.original_df[longitude_column],
-                                                                       errors="coerce")
-            self.original_df[self.POINT_COLUMN + "_y"] = pd.to_numeric(self.original_df[latitude_column],
-                                                                       errors="coerce")
-            self.original_df[self.POINT_COLUMN] = self.original_df.apply(
-                lambda row: Point(row[self.POINT_COLUMN + "_x"], row[self.POINT_COLUMN + "_y"]),
-                axis=1)
-            self.original_df.drop(columns=[self.POINT_COLUMN + "_x", self.POINT_COLUMN + "_y"], inplace=True)
+            from shapely import points
+            x = pd.to_numeric(self._source[longitude_column], errors="coerce")
+            y = pd.to_numeric(self._source[latitude_column], errors="coerce")
+            self._source[self.POINT_COLUMN] = points(x.to_numpy(dtype=float, na_value=np.nan),
+                                                     y.to_numpy(dtype=float, na_value=np.nan))
         else:
-            self.original_df[self.POINT_COLUMN] = self.original_df[geometry_column]
+            self._source[self.POINT_COLUMN] = self._source[geometry_column]
         self.detail_level[GeoLevel.COORDINATES] = (self.POINT_COLUMN, CodeLevel.COORDINATES)
 
     def _first_check(self, geo_level):
@@ -257,8 +258,9 @@ class GeoDataQuality:
             addinfo.set_regioni_tag(self.detail_level[GeoLevel.REGIONE][0])
         addinfo.run_simple_match()
         if comune_code == CodeLevel.DENOMINATION:
-            addinfo.run_find_frazioni()
-            addinfo.run_find_frazioni_on_web()
+            addinfo.run_find_frazioni(allow_external_services=self._allow_external_services)
+            if self._allow_external_services:
+                addinfo.run_find_frazioni_on_web()
             addinfo.run_similarity_match(threshold=0.85)
             addinfo.accept_similarity_result()
         check_df = addinfo.get_result(suffix=self.DATA_QUALITY_CHECK_TAG)
@@ -291,13 +293,25 @@ class GeoDataQuality:
 
         # TODO try invert the coordinates
 
-    @validate
-    def start_check(self) -> None:
-
-        column_list = [v[0] for v in self.detail_level.values()]
-        if self.unique_key_column is not None:
-            column_list = [self.unique_key_column] + column_list
-        self.original_df = self.original_df[column_list].drop_duplicates()
+    def start_check(self, *, allow_external_services=False) -> None:
+        """Check each geographic combination once and preserve positional row lineage."""
+        if not isinstance(allow_external_services, bool):
+            raise TypeError("allow_external_services must be a boolean")
+        self._allow_external_services = allow_external_services
+        if not self.detail_level:
+            raise ValueError("Configure at least one geographic column first.")
+        self._row_groups = None
+        columns = list(dict.fromkeys(v[0] for v in self.detail_level.values()))
+        frame = self._source[columns]
+        # Positional group ids include missing values and do not depend on index uniqueness.
+        groups = frame.groupby(columns, sort=False, dropna=False, observed=True).ngroup()
+        ids = groups.to_numpy(dtype=np.intp)
+        self.original_df = frame.iloc[np.flatnonzero(~groups.duplicated())].reset_index(drop=True).copy()
+        if frame.empty:
+            self.original_df["check"] = self.original_df["solved"] = False
+            self._counts = np.array([], dtype=np.int64)
+            self._row_groups = ids
+            return
 
         # Create a flag for italy positions
         if GeoLevel.COUNTRY in self.detail_level:
@@ -343,23 +357,45 @@ class GeoDataQuality:
                 self.original_df["solved"] == self.original_df["check"])
         self.original_df["check"] = self.original_df["check"] > 0
 
-        n_tot = self.original_df.shape[0]
+        self._counts = np.bincount(ids, minlength=len(self.original_df))
+        self._row_groups = ids
+        log.info("Geographic quality summary: %s", self.get_summary())
 
-        n_check = self.original_df["check"].sum()
-        n_solved = self.original_df["solved"].sum()
-        log.info(f"Found {n_check} problems over {n_tot} ({(n_check / n_tot if n_tot else 0.0):.2%}), "
-                 f"of which {n_solved} solved ({(n_solved / n_check if n_check else 0.0):.2%}).")
+    def _require_results(self):
+        if self._row_groups is None:
+            raise ValueError("Run start_check() first.")
 
-        for geo_level, v in self.detail_level.items():
-            tag = get_tag_registry(CodeLevel.DENOMINATION, geo_level)
-            original_column = v[0]
-            n_problem = self.original_df[tag + self.CHECK_SUFFIX].sum()
-            n_problem_solved = self.original_df[tag + self.CORRECTION_SUFFIX].notnull().sum()
-            log.info(f"Column {original_column}: {n_problem} problem, {n_problem_solved} solved.")
-        return
+    def get_summary(self):
+        """Counts for source rows and distinct geographic combinations, including valid rows."""
+        self._require_results()
+        def counts(weights):
+            total = int(weights.sum())
+            issues = int(weights[self.original_df["check"].to_numpy(dtype=bool)].sum())
+            proposed = int(weights[self.original_df["solved"].to_numpy(dtype=bool)].sum())
+            return {"total": total, "valid": total - issues, "issues": issues,
+                    "with_proposal": proposed, "unresolved": issues - proposed,
+                    "issue_rate": issues / total if total else 0.0}
+        return {"rows": counts(self._counts), "distinct": counts(np.ones_like(self._counts))}
 
-    def get_results(self) -> pd.DataFrame:
-        return self.original_df[self.original_df["check"]]
+    def get_results(self, distinct=False) -> pd.DataFrame:
+        """Return flagged rows only. Distinct results omit individual IDs and include counts."""
+        self._require_results()
+        flags = self.original_df["check"].to_numpy(dtype=bool)
+        if distinct:
+            result = self.original_df.loc[flags].copy()
+            if "affected_rows" in result:
+                raise ValueError("Rename the input column affected_rows for distinct results.")
+            result["affected_rows"] = self._counts[flags]
+            return result
+        # Expand only affected records, keeping repeated indices, input order and IDs.
+        positions = np.flatnonzero(flags[self._row_groups])
+        result = self.original_df.take(self._row_groups[positions]).copy()
+        result.index = self._source.index.take(positions)
+        if self.unique_key_column is not None:
+            key = self.unique_key_column
+            if key not in result:
+                result.insert(0, key, self._source[key].array.take(positions))
+        return result
 
     @validate
     def plot_result(
@@ -368,9 +404,15 @@ class GeoDataQuality:
             text_color: str = "black",
             title: str = "Geographical DataQuality",
             subtitle: str = None,
-            save_in_path: Union[str, Path] = None
+            save_in_path: Union[str, Path] = None,
+            distinct: bool = False,
+            add_map_background: bool = False
     ):
-        self._prepare_plot_data()
+        self._prepare_plot_data(distinct)
+        if self.plot_data.empty:
+            log.info("No flagged records to plot.")
+            return
+        title += " (distinct combinations)" if distinct else " (source rows)"
         header = self._create_header(background_color, text_color, title, subtitle)
         text_input = self._create_text_key_copy()
         data_table, check_plot = self._create_data_table_and_check_plot(text_input)
@@ -378,26 +420,35 @@ class GeoDataQuality:
         plot = column(perc_plot, row(data_table, check_plot))
 
         if GeoLevel.COORDINATES in self.detail_level:
-            map_plot = self._create_map_plot()
+            map_plot = self._create_map_plot(add_map_background)
             tabs = [TabPanel(child=plot, title="Details"), TabPanel(child=map_plot, title="Map")]
             plot = Tabs(tabs=tabs, tabs_location='left')
 
         plot = column(header, text_input, plot)
         self._save_plot(plot, save_in_path)
 
-    def _prepare_plot_data(self):
-        plot_data = self.original_df[self.original_df["check"]].copy()
+    def _prepare_plot_data(self, distinct=False):
+        plot_data = self.get_results(distinct=distinct)
+        self._plot_key = None if distinct else self.unique_key_column
+        if plot_data.empty:
+            self.plot_data = plot_data
+            return
 
         # Filter only column needed
         check_col = [a for a in plot_data.columns if self.CHECK_SUFFIX in a]
         propose_col = [a for a in plot_data.columns if self.CORRECTION_SUFFIX in a]
         original_columns = [v[0] for v in self.detail_level.values()]
         cross_columns = [
-            f"{get_tag_registry(CodeLevel.DENOMINATION, list(self.detail_level.keys())[i])}_{list(self.detail_level.keys())[j]}"
-            for i in range(len(self.detail_level))
-            for j in range(i, len(self.detail_level))
+            f"{get_tag_registry(CodeLevel.DENOMINATION, target)}_{source}"
+            for target in self.detail_level for source in self.detail_level
+            if f"{get_tag_registry(CodeLevel.DENOMINATION, target)}_{source}" in plot_data
         ]
-        plot_data = plot_data[original_columns + check_col + propose_col + cross_columns + ["check", "solved"]]
+        if self._plot_key:
+            original_columns.append(self._plot_key)
+        if distinct:
+            original_columns.append("affected_rows")
+        columns = original_columns + check_col + propose_col + cross_columns + ["check", "solved"]
+        plot_data = plot_data[list(dict.fromkeys(columns))].copy()
 
         plot_data["x"] = 0.5
         plot_data["y"] = range(plot_data.shape[0])[::-1]
@@ -408,22 +459,22 @@ class GeoDataQuality:
             [~plot_data["check"], plot_data["check"] & ~plot_data["solved"], plot_data["solved"]],
             [Check.OK.value, Check.WARNING.value, Check.SOLVED.value],
         )
-        if self.unique_key_column is None:
-            self.unique_key_column = "index"
-            plot_data = plot_data.reset_index().rename(columns={plot_data.index.name: self.unique_key_column})
-        plot_data[self.unique_key_column] = plot_data[self.unique_key_column].astype(str)
+        if self._plot_key is None:
+            self._plot_key = "_row" if "index" in plot_data else "index"
+            plot_data[self._plot_key] = list(map(str, plot_data.index))
+        plot_data[self._plot_key] = plot_data[self._plot_key].astype(str)
+        plot_data.reset_index(drop=True, inplace=True)
 
-        plot_data[propose_col] = plot_data[propose_col].fillna("")
+        plot_data[propose_col] = plot_data[propose_col].astype("string").fillna("").astype(str)
         if GeoLevel.COORDINATES in self.detail_level:
             coord_column = self.detail_level[GeoLevel.COORDINATES][0]
             # Create GeoDataframe
             plot_data = _create_geo_dataframe(plot_data, geo_tag=coord_column)
             plot_data["coordinates"] = plot_data[coord_column].apply(
                 lambda p: f"{p.x:.6f}-{p.y:.6f}" if p else None)
-            plot_data = plot_data.to_crs({'init': "epsg:3857"})
+            plot_data = plot_data.to_crs("EPSG:3857")
             plot_data["longitudine_marcator"], plot_data[
                 "latitudine_marcator"] = plot_data.geometry.x, plot_data.geometry.y
-            plot_data = plot_data.to_crs({'init': "epsg:3857"})
             plot_data.drop(columns=["geometry"], inplace=True)
             plot_data = pd.DataFrame(plot_data)
             plot_data.rename(columns={"coordinates": coord_column}, inplace=True)
@@ -452,7 +503,7 @@ class GeoDataQuality:
         return header
 
     def _create_text_key_copy(self):
-        return TextInput(value="", title=self.unique_key_column + ": ", width=200)
+        return TextInput(value="", title=self._plot_key + ": ", width=200)
 
     def _create_data_table_and_check_plot(self, text_input):
         columns = self._create_table_columns()
@@ -505,14 +556,16 @@ class GeoDataQuality:
                 }}
                 console.log("Ended")
                 cb_obj.indices = [];
-            """.format(key=self.unique_key_column))
+            """.format(key=self._plot_key))
         )
         check_plot = self._create_check_plot()
         return data_table, check_plot
 
     def _create_table_columns(self):
-        columns = [TableColumn(field=self.unique_key_column, title=self.unique_key_column,
+        columns = [TableColumn(field=self._plot_key, title=self._plot_key,
                                formatter=HTMLTemplateFormatter(template=self._get_template()))]
+        if "affected_rows" in self.plot_data:
+            columns.append(TableColumn(field="affected_rows", title="Affected rows"))
         for level, v in self.detail_level.items():
             tag = get_tag_registry(CodeLevel.DENOMINATION, level)
             # if level != GeoLevel.COORDINATES:
@@ -526,7 +579,7 @@ class GeoDataQuality:
 
     def _create_html_column(self, column, original_column):
         pos = self.plot_data[column + self.CORRECTION_SUFFIX] != ""
-        original = self.plot_data[original_column].fillna("NaN").copy()
+        original = self.plot_data[original_column].astype("string").fillna("NaN").astype(str)
         self.plot_data[original_column + "_html"] = np.where(pos,
                                                              original + "||" + self.plot_data[
                                                                  column + self.CORRECTION_SUFFIX],
@@ -539,7 +592,7 @@ class GeoDataQuality:
             tag = f"{column}_{level}"
             if tag in self.plot_data.columns:
                 self.plot_data[original_column + "_html"] = self.plot_data[original_column + "_html"] + "||" + \
-                                                            self.plot_data[tag].fillna("-")
+                                                            self.plot_data[tag].astype("string").fillna("-").astype(str)
 
         for level in self.detail_level.keys():
             add_html_detail(self, level)
@@ -594,7 +647,7 @@ class GeoDataQuality:
         color_mapper = CategoricalColorMapper(
             factors=[Check.OK.value, Check.WARNING.value, Check.SOLVED.value],
             palette=["green", "red", "orange"])
-        check_plot.circle(x="x", y="y", size=9, line_width=0.5,
+        check_plot.scatter(x="x", y="y", size=9, line_width=0.5,
                           color={'field': 'check_color', 'transform': color_mapper}, source=self.source,
                           )
         legend_data = {
@@ -606,7 +659,7 @@ class GeoDataQuality:
         }
         legend_source = ColumnDataSource(legend_data)
 
-        legend_renderers = check_plot.circle(
+        legend_renderers = check_plot.scatter(
             x='x', y='y', source=legend_source,
             size=10, color='color', alpha='alpha',
         )
@@ -702,7 +755,7 @@ class GeoDataQuality:
             console.log("Ended")
             cb_obj.indices = [];
             """))
-        perc_plot.circle(x="x", y="y", size=9, line_width=0.5, fill_color={"field": "color",
+        perc_plot.scatter(x="x", y="y", size=9, line_width=0.5, fill_color={"field": "color",
                                                                            "transform": CategoricalColorMapper(
                                                                                factors=[Check.WARNING.value,
                                                                                         Check.SOLVED.value],
@@ -737,13 +790,13 @@ class GeoDataQuality:
             i += 1
         return np.array(perc_data), np.array(legend_data)
 
-    def _create_map_plot(self):
-        margins, shape = _get_margins()
+    def _create_map_plot(self, add_map_background=False):
+        margins, shape = _get_margins(crs=cfg.OPENSTREETMAP_CRS)
 
         map_plot = figure(x_range=(margins[0][0], margins[0][1]),
                           y_range=(margins[1][0], margins[1][1]),
                           x_axis_type="mercator", y_axis_type="mercator", width=1250, tools='pan,tap,wheel_zoom')
-        map_plot.add_tile(xyz.CartoDB.Positron)
+        add_background(map_plot, shape, add_map_background)
         map_plot.xgrid.grid_line_color = None
         map_plot.ygrid.grid_line_color = None
         map_plot.yaxis.visible = False
@@ -757,10 +810,10 @@ class GeoDataQuality:
         color_mapper = CategoricalColorMapper(
             factors=[Check.OK.value, Check.WARNING.value, Check.SOLVED.value],
             palette=["green", "red", "orange"])
-        plot1 = map_plot.circle(x="longitudine_marcator", y="latitudine_marcator", size=7, fill_alpha="selected_alpha",
+        plot1 = map_plot.scatter(x="longitudine_marcator", y="latitudine_marcator", size=7, fill_alpha="selected_alpha",
                                 line_color="gray", line_width=0.5, source=self.source, legend_field="check_color",
                                 color={'field': 'check_color', 'transform': color_mapper})
-        tooltips = [(self.unique_key_column, "@" + self.unique_key_column)]
+        tooltips = [(self._plot_key, "@" + self._plot_key)]
         if GeoLevel.COUNTRY in self.detail_level:
             tooltips.append(("Nazione", "@" + self.detail_level[GeoLevel.COUNTRY][0]))
         if GeoLevel.REGIONE in self.detail_level:
