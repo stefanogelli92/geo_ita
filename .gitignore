@@ -29,3 +29,6 @@ dist/
 # Local benchmark inputs and generated outputs
 /benchmark_output/
 .venv312/
+
+# Local ISTAT staging and previous snapshots
+/geo_ita/.istat-update/

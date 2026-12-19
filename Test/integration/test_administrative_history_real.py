@@ -11,7 +11,8 @@ from geo_ita.src._administrative_history import OLD_CODE, CURRENT_CODE, normaliz
 def test_istat_2026_crosswalk_all_changed_codes():
     raw = pd.read_pickle(root_path / cfg.registry_comuni["path"])
     current = get_df_comuni()
-    if len(current) != 7896 or OLD_CODE not in raw:
+    dated = list((root_path / cfg.shape_comuni["path"]).glob("*01012026*.shp"))
+    if not dated or OLD_CODE not in raw:
         pytest.skip("Requires the updated ISTAT 2026 snapshot with the official crosswalk")
     old = raw[OLD_CODE].map(normalize_code)
     new = raw[CURRENT_CODE].map(normalize_code)

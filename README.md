@@ -64,11 +64,22 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-Run examples from the repository root. The current source expects prepared data under
-`geo_ita/data_sources/`; these files are not tracked in Git. Keep your existing trusted
-local data directory. A fresh clone alone is not sufficient for dataset-dependent examples. The benchmark uses a locally prepared 2026 snapshot (7,896 municipalities, 110 provinces, 20 regions). Results depend on the snapshot installed locally.
-The `update_data_istat()` function can refresh local data but is not yet verified
-as a complete fresh-install bootstrap. Do not run it over your only copy of the datasets.
+### Prepare or verify the local ISTAT data
+
+From the repository root, run `python -m tools.update_istat --check` to validate
+an existing snapshot offline. On a fresh checkout, download the core registry,
+population, administrative changes and boundaries with:
+
+```bash
+python -m tools.update_istat
+```
+
+On Windows you can also double-click `update_istat.cmd`. The update checks
+the current year and can retry the previous year as a whole if a dated source
+is unavailable. A successful update replaces the active reference and keeps
+a local backup. Use `--dry-run` to preview without installing. See the
+[update guide](docs/istat-update.md) for limitations, historical years and
+recovery. The benchmark uses the 1 January 2026 reference.
 
 Locality matching can use an optional offline index built from OpenStreetMap place
 nodes and the local ISTAT municipality boundaries. See [locality setup](docs/localities.md).

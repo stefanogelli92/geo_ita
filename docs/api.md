@@ -11,7 +11,10 @@ Signatures reflect the local source snapshot. Data-dependent methods require pre
 - `get_df_province()`
 - `get_df_regioni()`
 - `get_high_resolution_population_density_df()`
-- `update_data_istat(year=None)`
+- `update_data_istat(year=None, *, dry_run=False)` returns a report dictionary.
+- `validate_data_istat()` checks installed files offline and returns a report dictionary.
+
+See [ISTAT updates](istat-update.md) for the selection policy and report fields.
 
 ## `geo_ita.data_enrichment`
 

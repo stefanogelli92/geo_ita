@@ -5,7 +5,6 @@ import logging
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import sdmx
 import urllib.request
 import zipfile
 from typing import Dict
@@ -87,7 +86,7 @@ def __rename_columns(df: pd.DataFrame, rename_dict: Dict[str, str]) -> None:
     df.columns = [rename_dict.get(x, x) for x in df.columns]
 
 
-def _get_registry_df() -> pd.DataFrame:
+def _get_registry_df(*, base=root_path) -> pd.DataFrame:
     """
     Load and process the ISTAT registry DataFrame for Italian municipalities (comuni),
     adding provincial and regional details.
@@ -96,7 +95,7 @@ def _get_registry_df() -> pd.DataFrame:
     pd.DataFrame: A processed DataFrame with standardized columns for Italian municipal data.
     """
     # Define the file path for registry data
-    path = root_path / Path(cfg.registry_comuni["path"])
+    path = base / Path(cfg.registry_comuni["path"])
 
     # Load data and check for successful loading
     try:
@@ -199,8 +198,8 @@ def get_double_languages_denomination(geo_level, df):
         return _get_double_language_mapping(df, cfg.TAG_REGIONE, cfg.TAG_REGIONE + cfg.TAG_ITA_STRANIERA)
 
 
-def create_administrative_changes_df():
-    path = root_path / Path(cfg.variazioni_amministrative["path"])
+def create_administrative_changes_df(*, base=root_path):
+    path = base / Path(cfg.variazioni_amministrative["path"])
     df = pd.read_pickle(path)
     __rename_columns(df, cfg.variazioni_amministrative["column_rename"])
     df = df[df["tipo_variazione"].isin(["ES", "CD"])]
@@ -212,7 +211,7 @@ def create_administrative_changes_df():
             df[tag] = df[tag].astype(int, errors='raise')
         else:
             raise KeyError(f"Expected column '{tag}' not found in DataFrame.")
-    df.to_pickle(root_path / Path(cfg.df_variazioni_mapping["path"]))
+    df.to_pickle(base / Path(cfg.df_variazioni_mapping["path"]))
     return
 
 
@@ -220,14 +219,14 @@ def get_administrative_changes_df():
     return pd.read_pickle(root_path / Path(cfg.df_variazioni_mapping["path"]))
 
 
-def _get_popolazione_df():
+def _get_popolazione_df(*, base=root_path):
     """
     Returns
     Restituisce un dataset contenente la popolazione dei singoli comuni italiani (dato ISTAT)
     """
-    path = root_path / Path(cfg.popolazione_comuni["path"])
+    path = base / Path(cfg.popolazione_comuni["path"])
     df = pd.read_pickle(path)
-    registry = pd.read_pickle(root_path / Path(cfg.registry_comuni["path"]))
+    registry = pd.read_pickle(base / Path(cfg.registry_comuni["path"]))
     df = _align_population_to_registry(df, registry)
     __rename_columns(df, cfg.popolazione_comuni["column_rename"])
     df = df[df[cfg.TAG_CODICE_COMUNE].notnull()]
@@ -235,12 +234,12 @@ def _get_popolazione_df():
     return df
 
 
-def _get_comuni_shape_df():
+def _get_comuni_shape_df(*, base=root_path):
     """
     Returns a dataset with the shapes of each Italian municipality (Source: ISTAT).
     Dataset used for geographic plots of Italy.
     """
-    path = root_path / Path(cfg.shape_comuni["path"])
+    path = base / Path(cfg.shape_comuni["path"])
     last_files, _ = __get_last_shape_file_from_folder(path)
     df = gpd.read_file(path / Path(last_files), encoding='utf-8')
     __rename_columns(df, cfg.shape_comuni["column_rename"])
@@ -250,12 +249,12 @@ def _get_comuni_shape_df():
     return df
 
 
-def _get_province_shape_df():
+def _get_province_shape_df(*, base=root_path):
     """
     Returns a dataset with the shapes of each Italian province (Source: ISTAT).
     Dataset used for geographic plots of Italy.
     """
-    path = root_path / Path(cfg.shape_province["path"])
+    path = base / Path(cfg.shape_province["path"])
     last_files, _ = __get_last_shape_file_from_folder(path)
     df = gpd.read_file(path / Path(last_files), encoding='utf-8')
     __rename_columns(df, cfg.shape_province["column_rename"])
@@ -265,12 +264,12 @@ def _get_province_shape_df():
     return df
 
 
-def _get_regioni_shape_df():
+def _get_regioni_shape_df(*, base=root_path):
     """
     Returns a dataset with the shapes of each Italian region (Source: ISTAT).
     Dataset used for geographic plots of Italy.
     """
-    path = root_path / Path(cfg.shape_regioni["path"])
+    path = base / Path(cfg.shape_regioni["path"])
     last_files, _ = __get_last_shape_file_from_folder(path)
     df = gpd.read_file(path / Path(last_files), encoding='utf-8')
     __rename_columns(df, cfg.shape_regioni["column_rename"])
@@ -303,14 +302,14 @@ def _calculate_area_from_shape(df):
     return pd.DataFrame(df)
 
 
-def create_df_comuni():
-    registry = _get_registry_df()[cfg.registry_comuni["column_rename"].values()]
-    popolazione = _get_popolazione_df()[cfg.popolazione_comuni["column_rename"].values()]
+def create_df_comuni(*, base=root_path):
+    registry = _get_registry_df(base=base)[cfg.registry_comuni["column_rename"].values()]
+    popolazione = _get_popolazione_df(base=base)[cfg.popolazione_comuni["column_rename"].values()]
     df = registry.merge(popolazione, how="left", on=cfg.TAG_CODICE_COMUNE)
-    shape = _get_comuni_shape_df()[cfg.shape_comuni["column_rename"].values()]
+    shape = _get_comuni_shape_df(base=base)[cfg.shape_comuni["column_rename"].values()]
     df = df.merge(shape, how="left", on=cfg.TAG_CODICE_COMUNE)
     df = _calculate_area_from_shape(df)
-    df.to_pickle(root_path / Path(cfg.df_comuni["path"]))
+    df.to_pickle(base / Path(cfg.df_comuni["path"]))
     return
 
 
@@ -326,10 +325,10 @@ def get_df_comuni() -> pd.DataFrame:
     return pd.read_pickle(root_path / Path(cfg.df_comuni["path"]))
 
 
-def create_df_province():
-    registry = _get_registry_df()[
+def create_df_province(*, base=root_path):
+    registry = _get_registry_df(base=base)[
         list(cfg.registry_comuni["column_rename"].values()) + [cfg.TAG_PROVINCIA + cfg.TAG_ITA_STRANIERA]]
-    popolazione = _get_popolazione_df()[cfg.popolazione_comuni["column_rename"].values()]
+    popolazione = _get_popolazione_df(base=base)[cfg.popolazione_comuni["column_rename"].values()]
     df = registry.merge(popolazione, how="left", on=cfg.TAG_CODICE_COMUNE)
     df["sigla"] = df["sigla"].fillna("NAN")
     df = \
@@ -337,10 +336,10 @@ def create_df_province():
                 cfg.TAG_REGIONE, cfg.TAG_AREA_GEOGRAFICA])[
         [cfg.TAG_POPOLAZIONE]].sum().reset_index()
     df = df.replace({'NAN': None})
-    shape = _get_province_shape_df()[cfg.shape_province["column_rename"].values()]
+    shape = _get_province_shape_df(base=base)[cfg.shape_province["column_rename"].values()]
     df = df.merge(shape, how="left", on=cfg.TAG_CODICE_PROVINCIA)
     df = _calculate_area_from_shape(df)
-    df.to_pickle(root_path / Path(cfg.df_province["path"]))
+    df.to_pickle(base / Path(cfg.df_province["path"]))
     return
 
 
@@ -356,19 +355,19 @@ def get_df_province() -> pd.DataFrame:
     return pd.read_pickle(root_path / Path(cfg.df_province["path"]))
 
 
-def create_df_regioni():
-    registry = _get_registry_df()[
+def create_df_regioni(*, base=root_path):
+    registry = _get_registry_df(base=base)[
         list(cfg.registry_comuni["column_rename"].values()) + [cfg.TAG_REGIONE + cfg.TAG_ITA_STRANIERA]]
-    popolazione = _get_popolazione_df()[cfg.popolazione_comuni["column_rename"].values()]
+    popolazione = _get_popolazione_df(base=base)[cfg.popolazione_comuni["column_rename"].values()]
     df = registry.merge(popolazione, how="left", on=cfg.TAG_CODICE_COMUNE)
     df["sigla"] = df["sigla"].fillna("NAN")
     df = df.groupby(
         [cfg.TAG_REGIONE, cfg.TAG_CODICE_REGIONE, cfg.TAG_REGIONE + cfg.TAG_ITA_STRANIERA, cfg.TAG_AREA_GEOGRAFICA])[
         [cfg.TAG_POPOLAZIONE]].sum().reset_index()
-    shape = _get_regioni_shape_df()[cfg.shape_regioni["column_rename"].values()]
+    shape = _get_regioni_shape_df(base=base)[cfg.shape_regioni["column_rename"].values()]
     df = df.merge(shape, how="left", on=cfg.TAG_CODICE_REGIONE)
     df = _calculate_area_from_shape(df)
-    df.to_pickle(root_path / Path(cfg.df_regioni["path"]))
+    df.to_pickle(base / Path(cfg.df_regioni["path"]))
     return df
 
 
@@ -395,7 +394,11 @@ def _download_file(url, destination_path):
     """Download a file from a URL to a specified path."""
     log.info(f"Downloading file from {url}")
     start = datetime.now()
-    urllib.request.urlretrieve(url, destination_path)
+    with urllib.request.urlopen(url, timeout=120) as response, open(destination_path, "wb") as target:
+        shutil.copyfileobj(response, target)
+        size = response.headers.get("Content-Length")
+        if size and target.tell() != int(size):
+            raise OSError(f"Incomplete download from {url}")
     log.info(f"Download completed in {datetime.now() - start}")
 
 
@@ -487,11 +490,11 @@ def remove_high_resolution_population_density_file():
         os.remove(file_path)
 
 
-def create_df():
-    create_df_comuni()
-    create_df_province()
-    create_df_regioni()
-    create_administrative_changes_df()
+def create_df(*, base=root_path):
+    create_df_comuni(base=base)
+    create_df_province(base=base)
+    create_df_regioni(base=base)
+    create_administrative_changes_df(base=base)
 
 
 # The official ISTAT registry exposes the equivalent municipality codes in
@@ -570,13 +573,12 @@ def _align_population_to_registry(data, registry):
     return result
 
 
-def _build_registry_for_year(istat_df, anpr_df, year):
+def _build_registry_for_year(istat_df, anpr_df, year, *, provinces=None):
     """Build the 1 January registry with province keys compatible with COD_PROV.
 
     ANPR uses statistical metropolitan codes for some provinces; use the
     official ISTAT crosswalk instead of treating both code systems as identical.
-    Province labels are taken from the downloaded ISTAT registry, as before;
-    historical provinces absent from that registry must be resolved separately.
+    Dated ISTAT layers supply province codes that disappeared after a reform.
     """
     province = "Codice Provincia (Storico)(1)"
     uts = "Codice dell'Unità territoriale sovracomunale \n(valida a fini statistici)"
@@ -589,6 +591,15 @@ def _build_registry_for_year(istat_df, anpr_df, year):
     reference = istat_df.copy()
     reference[province] = pd.to_numeric(reference[province], errors="raise").astype(int)
     reference[uts] = pd.to_numeric(reference[uts], errors="raise").astype(int)
+    if provinces is not None:
+        # Keep the year's crosswalk even where a later reform reused a code.
+        labels = {v: k for k, v in cfg.registry_comuni["column_rename"].items()}
+        regions = reference[[region, labels[cfg.TAG_REGIONE], labels[cfg.TAG_AREA_GEOGRAFICA]]].drop_duplicates()
+        dated = provinces[["COD_REG", "COD_PROV", "COD_UTS", "DEN_UTS", "SIGLA"]].rename(columns={
+            "COD_REG": region, "COD_PROV": province, "COD_UTS": uts,
+            "DEN_UTS": labels[cfg.TAG_PROVINCIA], "SIGLA": labels[cfg.TAG_SIGLA]})
+        dated = dated.merge(regions, on=region, how="left", validate="many_to_one")
+        reference = dated
     code_map = pd.concat([
         reference[[province]].assign(anpr_province=reference[province]),
         reference[[province]].assign(anpr_province=reference[uts]),
@@ -642,9 +653,9 @@ def _build_registry_for_year(istat_df, anpr_df, year):
     return _attach_population_alias(result, istat_df)
 
 
-def _fetch_registry_for_year(year: int):
+def _fetch_registry_for_year(year: int, *, base=root_path):
     """Download and validate the municipality registry as of 1 January."""
-    pickle_path = root_path / Path(cfg.registry_comuni["path"])
+    pickle_path = base / Path(cfg.registry_comuni["path"])
     excel_path = pickle_path.with_suffix(".xlsx")
     _download_file(cfg.registry_comuni["link"], excel_path)
     istat_df = pd.read_excel(excel_path, keep_default_na=False)
@@ -653,7 +664,9 @@ def _fetch_registry_for_year(year: int):
     anpr_path = pickle_path.parent / "ANPR_archivio_comuni.csv"
     _download_file(variation_link, anpr_path)
     anpr_df = pd.read_csv(anpr_path, dtype=str, keep_default_na=False)
-    result = _build_registry_for_year(istat_df, anpr_df, year)
+    shape = next((base / cfg.shape_province["path"]).glob("*.shp"))
+    provinces = gpd.read_file(shape, encoding="utf-8", ignore_geometry=True)
+    result = _build_registry_for_year(istat_df, anpr_df, year, provinces=provinces)
     tmp = pickle_path.with_suffix(".tmp")
     result.to_pickle(tmp)
     os.replace(tmp, pickle_path)
@@ -688,142 +701,13 @@ def _clean_denomination(series):
     return series
 
 
-def _update_population_info(year):
-    path = root_path / Path(cfg.popolazione_comuni["path"])
-    istat = sdmx.Client("ISTAT")
-
-    key = dict(
-        FREQ="A",
-        AGE="TOTAL",
-        SEX="9",
-        MARITAL_STATUS="99",
-        DATA_TYPE="JAN"
-    )
-
-    params = dict(
-        startPeriod=str(year - 1),
-        endPeriod=str(year + 1)
-    )
-
-    response = istat.data("22_289", key=key, params=params)
-    data = sdmx.to_pandas(response.data[0]).reset_index()
-
-    data = data[
-        data["TIME_PERIOD"].astype(str).str[:4] == str(year)
-    ].copy()
-
-    data = data[
-        data["REF_AREA"].astype(str).str.fullmatch(r"\d{6}")
-    ]
-
-    data = data[["REF_AREA", "value"]]
-    data.columns = ["Codice Comune", "Popolazione"]
-
-    if data.empty or not data["Codice Comune"].is_unique:
-        raise ValueError("Dati popolazione mancanti o duplicati")
-
-    registry = pd.read_pickle(root_path / Path(cfg.registry_comuni["path"]))
-    data = _align_population_to_registry(data, registry)
-
-    print(f"Anno: {year}")
-    print(f"Comuni recuperati: {len(data)}")
-    print(f"Popolazione totale: {data['Popolazione'].sum():,.0f}")
-
-    tmp = path.with_suffix(".tmp")
-    data.to_pickle(tmp)
-    os.replace(tmp, path)
+def update_data_istat(year=None, *, dry_run=False):
+    """Refresh the local snapshot, or download and validate it without publishing."""
+    from geo_ita.src._istat_update import refresh
+    return refresh(root_path, year, dry_run=dry_run)
 
 
-def _update_shape_comuni(year, i=0, force_year=False):
-    links = [
-        f"{cfg.shape_comuni['link']}0101{year}.zip",
-        f"https://www.istat.it/storage/cartografia/confini_amministrativi/non_generalizzati/{year}/Limiti0101{year}.zip"
-    ]
-    link = links[i]
-    file_name = link.split("/")[-1]
-    folder_path = (root_path / Path(cfg.shape_comuni["path"])).parent
-    file_path = Path(folder_path) / Path(file_name)
-    log.info(f"Start downloading the Shape File (63.4M) for the year {year} from link {link}.")
-    start = datetime.now()
-    Path(folder_path).mkdir(parents=True, exist_ok=True)
-    try:
-        urllib.request.urlretrieve(link, file_path)
-    except:
-        if i < len(links) - 1:
-            _update_shape_comuni(year, i=i + 1, force_year=force_year)
-            return
-        elif not force_year:
-            log.info(f"Link for update ISTAT shape file not found (link:{link}). \n"
-                     f"ISTAT may hasn't published shape file for {year} yet, try to get file for year {year - 1}.")
-            _update_shape_comuni(year - 1, i=0, force_year=True)
-            return
-        else:
-            raise Exception(f"Link for update ISTAT shape file not found (link:{link}). \n"
-                            f"Verify internet conenction or ISTAT hasn't published shape file for {year} yet.")
-    end = datetime.now()
-    log.info(f"Dowload Shape File ended in {end - start}")
-    new_file_path = Path(folder_path) / Path(
-        file_name.replace(".zip", ""))
-    log.info("Start unzipping the file")
-    start = datetime.now()
-    with zipfile.ZipFile(file_path, 'r') as zip_ref:
-        zip_ref.extractall(new_file_path)
-    os.remove(file_path)
-    end = datetime.now()
-    log.info("Unzipping ended in {}".format(end - start))
-
-    # Move Files
-    for _folder in os.listdir(new_file_path):
-        if _folder.startswith("Com"):
-            _folder_path = Path(new_file_path) / Path(_folder)
-            shutil.rmtree(root_path / cfg.shape_comuni["path"])
-            os.replace(_folder_path, root_path / cfg.shape_comuni["path"])
-        elif _folder.startswith("Prov"):
-            _folder_path = Path(new_file_path) / Path(_folder)
-            shutil.rmtree(root_path / cfg.shape_province["path"])
-            os.replace(_folder_path, root_path / cfg.shape_province["path"])
-        elif _folder.startswith("Reg"):
-            _folder_path = Path(new_file_path) / Path(_folder)
-            shutil.rmtree(root_path / cfg.shape_regioni["path"])
-            os.replace(_folder_path, root_path / cfg.shape_regioni["path"])
-
-    shutil.rmtree(new_file_path)
-    return
-
-
-def _update_administrative_changes(year):
-    path1 = root_path / Path(cfg.variazioni_amministrative["path"].replace("pkl", "zip"))
-    link = cfg.variazioni_amministrative["link"]
-    urllib.request.urlretrieve(link, path1)
-    path2 = root_path / Path(cfg.variazioni_amministrative["path"].replace(".pkl", ""))
-    log.info("Start unzipping the file")
-    start = datetime.now()
-    with zipfile.ZipFile(path1, 'r') as zip_ref:
-        zip_ref.extractall(path2)
-    os.remove(path1)
-    end = datetime.now()
-    log.info("Unzipping ended in {}".format(end - start))
-
-    for root, dirs, files in os.walk(path2):
-        for f in files:
-            if r".csv" in f:
-                path3 = os.path.join(root, f)
-                break
-    df = pd.read_csv(path3, encoding='latin-1', sep=";")
-    if year is not None:
-        df = df[df["Anno"] <= year]
-    df.to_pickle(root_path / Path(cfg.variazioni_amministrative["path"]))
-    shutil.rmtree(path2)
-
-
-def update_data_istat(year=None):
-    if year is None:
-        year = datetime.now().year
-        force_year = False
-    else:
-        force_year = True
-    _fetch_registry_for_year(year)
-    _update_shape_comuni(year, force_year=force_year)
-    _update_population_info(year)
-    _update_administrative_changes(year)
-    create_df()
+def validate_data_istat():
+    """Check trusted local data without network access."""
+    from geo_ita.src._istat_update import validate_snapshot
+    return validate_snapshot(root_path)

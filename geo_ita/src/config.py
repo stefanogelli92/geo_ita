@@ -16,7 +16,7 @@ TAG_ITA_STRANIERA = "_ita_straniera"
 
 registry_comuni = {
     "path": r"data_sources/Anagrafica/anagrafica_istat.pkl",
-    "link": "https://www.istat.it/storage/codici-unita-amministrative/Elenco-comuni-italiani.xls",  #Permalink
+    "link": "https://www.istat.it/storage/codici-unita-amministrative/Elenco-comuni-italiani.xlsx",  #Permalink
     "column_rename": {"Denominazione in italiano": TAG_COMUNE,
                       "Denominazione (Italiana e straniera)": TAG_COMUNE + TAG_ITA_STRANIERA,
                       "Codice Comune formato alfanumerico": TAG_CODICE_COMUNE,

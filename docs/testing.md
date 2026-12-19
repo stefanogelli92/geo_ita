@@ -52,3 +52,11 @@ Keep any data refresh tests on a disposable snapshot.
 Run `python -m pytest -q Test/unit/test_distances.py` for offline threshold,
 CRS, duplicate, chaining, blocking and population checks. The optional
 [performance benchmark](distance-benchmark.md) requires separate datasets.
+
+## ISTAT refresh
+
+`python -m pytest -q Test/unit/test_istat_update.py` checks isolated publication,
+recovery, year selection, SDMX observations and inconsistent aggregates offline.
+Run `python -m tools.update_istat --check` to validate the installed snapshot.
+For a live preview, use `python -m tools.update_istat --dry-run`. See the
+[update guide](istat-update.md) before publishing a different year.
