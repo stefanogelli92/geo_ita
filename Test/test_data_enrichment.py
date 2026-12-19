@@ -187,16 +187,13 @@ class TestAddGeographicalInfo(TestDataEnrichment):
         self.check_result_on_same_dataframe(result, column_test, suffix="_test")
 
     def test_find_any_variation_from_istat_history(self):
-        df = get_administrative_changes_df()
-        registry = self.df_comuni
-        is_comune_now = df[cfg.TAG_CODICE_COMUNE].isin(registry[cfg.TAG_CODICE_COMUNE].values)
-        df = pd.concat([df[is_comune_now].sample(40, random_state=42), df[~is_comune_now].sample(40, random_state=42)])
+        # Check the resolved output, not the non-null original denomination.
+        df = pd.DataFrame({cfg.TAG_COMUNE: ["Figline Valdarno", "Incisa in Val d'Arno"]})
         addinfo = AddGeographicalInfo(df)
         addinfo.set_comuni_tag(cfg.TAG_COMUNE)
         addinfo.run_simple_match()
         result = addinfo.get_result(suffix="_test")
-        result["check"] = result[cfg.TAG_COMUNE].isna()
-        self.assertEqual(0, result["check"].sum())
+        self.assertEqual(result[cfg.TAG_CODICE_COMUNE + "_test"].tolist(), [48052, 48052])
 
     def test_run_find_frazioni(self):
         df = pd.DataFrame(data=[
