@@ -7,7 +7,7 @@ checkout. Otherwise Python can import the local source tree first.
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\geo_ita-0.1.0rc1-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\geo_ita-0.1.0rc2-py3-none-any.whl
 .\.venv\Scripts\python.exe -m pip check
 .\.venv\Scripts\python.exe -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
 .\.venv\Scripts\python.exe -m geo_ita.update_istat --check
@@ -66,8 +66,10 @@ data directory. Run the normal source tests separately.
 ## Before publishing
 
 Resolve the conflicting software licenses in README.md, add the chosen
-license and metadata, and confirm terms for each data source, especially
-ANPR. ISTAT provides its [terms and attribution requirements](https://www.istat.it/note-legali/).
+license and metadata, and verify that the approved terms are compatible with
+the dependencies, including Unidecode (GPLv2+). The [ISTAT notice](https://www.istat.it/note-legali/)
+and [ANPR notice](https://www.anagrafenazionale.interno.it/note-legali/) identify
+CC BY 4.0 as their general licence. Keep DATA_SOURCES.txt in each build.
 Review the source inputs for the selected year. Check project name availability,
 choose a new version in setup.py, rebuild into an empty output directory and
 verify the artifacts. Check the [file limits](https://docs.pypi.org/project-management/storage-limits/)
@@ -80,3 +82,16 @@ artifacts. A TestPyPI upload is public. Production is a separate publication
 to PyPI using `python -m twine upload dist/*`. Never commit tokens.
 See the [Python Packaging tutorial](https://packaging.python.org/en/latest/tutorials/packaging-projects/)
 and [Trusted Publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/).
+
+
+## Release candidate checks
+
+From the checkout run `python tools/check_wheel.py path/to/file.whl` using
+the Python version intended for testing. This creates a temporary environment
+and removes it after the trial. Installation uses the network for dependencies.
+The subsequent smoke test checks imports and core data without network access.
+
+For optional background tiles install contextily. The density module requires
+scikit-learn and its experimental plotting code needs geoplot. For a local
+wheel, pip accepts extras appended to the filename, for example
+`python -m pip install "./geo_ita-0.1.0rc2-py3-none-any.whl[basemap,density]"`.

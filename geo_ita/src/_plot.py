@@ -3,6 +3,7 @@ import logging
 from typing import Union, Dict, List, Optional
 from pathlib import Path
 
+from importlib import import_module
 import matplotlib.pyplot as plt
 from bokeh.io import output_file, show
 from matplotlib.pyplot import get_cmap
@@ -12,13 +13,10 @@ from matplotlib.axes import Axes
 import numpy as np
 import pandas as pd
 import geopandas as gpd
-import geoplot as gplt
-import geoplot.crs as gcrs
 from pandas.api.types import is_numeric_dtype, is_string_dtype
 from bokeh.palettes import (
     Blues9, Greens9, Reds9, Greys9, Purples9, Oranges9, Category10, Category20, RdYlGn11, Viridis256
 )
-import contextily as ctx
 from bokeh.plotting import save, figure
 from bokeh.layouts import column, row
 from bokeh.models.mappers import LinearColorMapper
@@ -705,6 +703,15 @@ def _plot_bokeh_choropleth_map(
     return plot
 
 
+def _optional_plot_module(name, extra):
+    try:
+        return import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name != name.split(".")[0]:
+            raise
+        raise ImportError(f"Install the geo-ita[{extra}] extra to use {name}.") from exc
+
+
 @validate
 def plot_point_map(
     df0: pd.DataFrame,
@@ -788,6 +795,7 @@ def plot_point_map(
 
     _plot_points(df, ax, color_column, color, marker, marker_size, marker_alpha, show_colorbar, legend_font)
     if add_map_background:
+        ctx = _optional_plot_module("contextily", "basemap")
         ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik)
     _plot_shapes(ax, shape_list)
 
@@ -1119,6 +1127,7 @@ def plot_density_map(
     start = datetime.now()
     fig = None
     if ax is None:
+        gcrs = _optional_plot_module("geoplot.crs", "density")
         fig, ax = plt.subplots(subplot_kw={'projection': gcrs.WebMercator()})
 
     if title:
@@ -1130,6 +1139,7 @@ def plot_density_map(
 
     start = datetime.now()
     if add_map_background:
+        ctx = _optional_plot_module("contextily", "basemap")
         ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik)
     _plot_shapes(ax, shape_list)
 
@@ -1152,6 +1162,8 @@ def _plot_density(df, ax, color_tag, color, bw_method, log_scale, shape):
     shape.to_crs(cfg.GEOPLOT_CRS, inplace=True)
     df = df.dropna()
     weights = df[color_tag].values if color_tag else None
+    gplt = _optional_plot_module("geoplot", "density")
+    gcrs = _optional_plot_module("geoplot.crs", "density")
     gplt.kdeplot(
         df, projection=gcrs.WebMercator(),
         weights=weights, color=color or "Blue", cbar=False,

@@ -1,12 +1,26 @@
-geo_ita reference data — processed by geo_ita
-Reference date and source URLs are in istat_snapshot.json.
-ISTAT, Italian National Institute of Statistics
-https://www.istat.it/
-Municipality codes, 1 January administrative boundaries, population (SDMX 22_289)
-and the administrative changes archive. The archive can lag the snapshot year.
-ANPR, Ministero dell'Interno
+geo_ita — reference data attribution
+
+The reference year, national control total and source addresses are recorded
+in istat_snapshot.json. The following data are credited separately from code.
+
+ISTAT — Istituto nazionale di statistica
+https://www.istat.it/note-legali/
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Sources: municipality register and official code crosswalk, non-generalised
+1 January administrative boundaries, population (SDMX 22_289), administrative
+changes since 1991. The changes archive may end before the reference year.
+
+Ministero dell'Interno — Anagrafe Nazionale della Popolazione Residente
+Archivio storico dei comuni, Area tecnica
+https://www.anagrafenazionale.interno.it/area-tecnica/archivio-storico-dei-comuni/
 https://www.anagrafenazionale.interno.it/wp-content/uploads/ANPR_archivio_comuni.csv
-Municipality names, codes and periods of activity. Historical fields are a subset.
-Selected, aligned and reformatted for offline use. The original producers do not
-endorse this software. Source terms apply separately from the software license.
-No OSM locality index, pharmacy records or HDX grid included.
+https://www.anagrafenazionale.interno.it/note-legali/
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Processing by geo_ita: selected active municipalities at the reference date,
+standardised names, aligned population codes, filtered administrative changes
+and reformatted tables for offline use. The ANPR archive is limited to five
+historical fields. Original boundary shapes are retained. The source agencies
+do not endorse this package. No OSM index, pharmacy records or HDX grid included.

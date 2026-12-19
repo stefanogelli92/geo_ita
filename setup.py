@@ -13,9 +13,8 @@ requirements = [
 
 setup(
     name="geo_ita",
-    version="0.1.0rc1",
+    version="0.1.0rc2",
     author="Stefano Gelli",
-    author_email="stefano.mat92@gmail.com",
     description="Italian geographic data, administrative matching and spatial analysis",
     long_description=readme,
     long_description_content_type="text/markdown",
@@ -23,6 +22,7 @@ setup(
     packages=find_packages(include=["geo_ita", "geo_ita.*"]),
     python_requires=">=3.11,<3.13",
     install_requires=requirements,
+    extras_require={"basemap": ["contextily"], "density": ["geoplot", "scikit-learn"]},
     include_package_data=False,
     package_data={"geo_ita": ["_snapshot/*.json", "_snapshot/anpr.csv", "_snapshot/*.txt",
                               "_snapshot/comuni/*", "_snapshot/province/*", "_snapshot/regioni/*"]},

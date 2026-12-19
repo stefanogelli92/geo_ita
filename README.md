@@ -57,7 +57,7 @@ Use Python 3.12 and the locally supplied release candidate. In a separate
 directory outside a source checkout, install the downloaded wheel:
 
 ```bash
-python -m pip install geo_ita-0.1.0rc1-py3-none-any.whl
+python -m pip install geo_ita-0.1.0rc2-py3-none-any.whl
 python -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
 ```
 
@@ -67,6 +67,10 @@ installation. Existing local references take priority. Use
 `python -m geo_ita.update_istat --check` to inspect yours or
 `python -m geo_ita.update_istat` to refresh it. The optional OSM index and HDX
 population grid are separate. See [packaging and data locations](docs/distribution.md).
+
+Static online map backgrounds require the `basemap` extra. Experimental
+density tools use the `density` extra. Standard map imports, matching and
+offline quality checks work with the base installation.
 
 ### Developing from source
 
@@ -221,4 +225,6 @@ See the [public API reference](docs/api.md) and [testing instructions](docs/test
 
 The previous README and package metadata declared different licenses (MIT and GPLv3).
 The project owner must resolve this discrepancy before a new public distribution.
-Third-party datasets may have separate terms.
+The packaged ISTAT data and the Ministry of the Interior's ANPR historical
+municipality data are attributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+See [sources and transformations](docs/DATA_SOURCES.txt).
