@@ -51,9 +51,27 @@ Unresolved records and disagreements require review.
 
 ## Installation and data
 
-The project is maintained on the `dev` branch. Python 3.12 is the tested development environment. A clean, independently verified
-package release is not yet available. For development, clone the repository and install
-its dependencies in a dedicated environment:
+### Installing the data wheel
+
+Use Python 3.12 and the locally supplied release candidate. In a separate
+directory outside a source checkout, install the downloaded wheel:
+
+```bash
+python -m pip install geo_ita-0.1.0rc1-py3-none-any.whl
+python -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
+```
+
+The wheel contains the 1 January 2026 ISTAT reference. The first call
+prepares local files offline, then returns 7,896 municipalities on a fresh
+installation. Existing local references take priority. Use
+`python -m geo_ita.update_istat --check` to inspect yours or
+`python -m geo_ita.update_istat` to refresh it. The optional OSM index and HDX
+population grid are separate. See [packaging and data locations](docs/distribution.md).
+
+### Developing from source
+
+The development branch contains the source code. Install its requirements
+from a checkout and prepare the local snapshot as described below.
 
 ```bash
 git clone --branch dev https://github.com/stefanogelli92/geo_ita.git

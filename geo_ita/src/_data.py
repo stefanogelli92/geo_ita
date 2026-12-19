@@ -10,7 +10,9 @@ import zipfile
 from typing import Dict
 
 from valdec.decorators import validate
-from geo_ita.src.definition import *
+from pathlib import Path
+from geo_ita.src.definition import root_path
+from geo_ita.src._bundle import ensure_snapshot
 from geo_ita.src.utils import *
 
 # Initialize logger
@@ -216,6 +218,7 @@ def create_administrative_changes_df(*, base=root_path):
 
 
 def get_administrative_changes_df():
+    ensure_snapshot()
     return pd.read_pickle(root_path / Path(cfg.df_variazioni_mapping["path"]))
 
 
@@ -322,6 +325,7 @@ def get_df_comuni() -> pd.DataFrame:
          - Shape
          - provincia and Regione
     """
+    ensure_snapshot()
     return pd.read_pickle(root_path / Path(cfg.df_comuni["path"]))
 
 
@@ -352,6 +356,7 @@ def get_df_province() -> pd.DataFrame:
          - Shape
          - Regione
     """
+    ensure_snapshot()
     return pd.read_pickle(root_path / Path(cfg.df_province["path"]))
 
 
@@ -379,6 +384,7 @@ def get_df_regioni() -> pd.DataFrame:
          - Area
          - Shape
     """
+    ensure_snapshot()
     return pd.read_pickle(root_path / Path(cfg.df_regioni["path"]))
 
 
@@ -710,4 +716,5 @@ def update_data_istat(year=None, *, dry_run=False):
 def validate_data_istat():
     """Check trusted local data without network access."""
     from geo_ita.src._istat_update import validate_snapshot
+    ensure_snapshot()
     return validate_snapshot(root_path)

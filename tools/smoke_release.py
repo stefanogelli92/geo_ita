@@ -1,0 +1,40 @@
+"""Run by absolute file path with a fresh interpreter after installing a wheel."""
+from importlib.metadata import version
+import os
+from pathlib import Path
+import socket
+import tempfile
+
+
+def offline(*args, **kwargs):
+    raise AssertionError("Network requested during offline test")
+
+
+def main():
+    with tempfile.TemporaryDirectory() as work:
+        os.environ["GEO_ITA_HOME"] = work
+        socket.socket.connect = socket.create_connection = socket.getaddrinfo = offline
+        import geo_ita
+        import geo_ita.plot
+        import pandas as pd
+        from geo_ita.data import get_df_comuni, get_df_province, get_df_regioni, validate_data_istat
+        from geo_ita.data_enrichment import AddGeographicalInfo
+        from geo_ita.src.definition import BUNDLE
+        if Path(geo_ita.__file__).resolve().parent == Path(__file__).resolve().parents[1] / "geo_ita":
+            raise RuntimeError("Run from outside the source tree against an installed wheel")
+        assert (BUNDLE / "istat_snapshot.json").exists()
+        cities = get_df_comuni()
+        report = validate_data_istat()
+        for level, frame in (("comuni", cities), ("province", get_df_province()), ("regioni", get_df_regioni())):
+            assert len(frame) == report[level]
+            assert frame.popolazione.sum() == report["population"]
+            assert frame.geometry.notna().all()
+        matcher = AddGeographicalInfo(pd.DataFrame({"city": ["Prato", "Milano"]}))
+        matcher.set_comuni_tag("city")
+        matcher.run_simple_match()
+        assert matcher.get_result().codice_comune.astype(int).tolist() == [100005, 15146]
+        print(version("geo-ita"), report)
+
+
+if __name__ == "__main__":
+    main()

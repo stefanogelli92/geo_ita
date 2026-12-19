@@ -1,1 +1,4 @@
 include README.md requirements.txt
+recursive-include geo_ita/_snapshot *
+prune geo_ita/data_sources
+prune geo_ita/.istat-update

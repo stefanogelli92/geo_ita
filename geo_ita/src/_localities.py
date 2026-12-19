@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from geo_ita.src import config as cfg
+from geo_ita.src.definition import root_path
 from geo_ita.src.utils import GeoLevel, CodeLevel
 from geo_ita.src._matching_context import ContextIndex, normalize_name
 
@@ -16,7 +17,7 @@ log = logging.getLogger(__name__)
 
 def default_localities_path():
     return Path(os.environ.get("GEO_ITA_LOCALITIES_PATH") or
-                Path(__file__).resolve().parents[1] / "data_sources" / "localities.csv")
+                root_path / "data_sources" / "localities.csv")
 
 
 def normalize(value):
