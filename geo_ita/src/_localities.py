@@ -8,7 +8,8 @@ from pathlib import Path
 import pandas as pd
 
 from geo_ita.src import config as cfg
-from geo_ita.src.utils import GeoLevel, CodeLevel, clean_denomination_text_value, get_tag_registry
+from geo_ita.src.utils import GeoLevel, CodeLevel
+from geo_ita.src._matching_context import ContextIndex, normalize_name
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ def default_localities_path():
 def normalize(value):
     if pd.isna(value):
         return ""
-    return clean_denomination_text_value(str(value))
+    return normalize_name(value)
 
 
 def code(value):
@@ -68,41 +69,24 @@ def apply_locality_matches(matcher, index):
     known_codes = set(registry_codes) - {""}
     registry_keys = registry[match]
     key_counts = registry_keys.value_counts()
-    context = []
-    for level in (GeoLevel.PROVINCIA, GeoLevel.REGIONE):
-        if level in matcher.detail_level:
-            column, kind = matcher.detail_level[level]
-            registry_column = get_tag_registry(kind, level)
-            converter = code if kind == CodeLevel.CODE else normalize
-            context.append((column, converter, registry[registry_column].map(converter)))
+    context = ContextIndex(registry, match, matcher.detail_level)
+    key_by_code = dict(zip(registry_codes, registry_keys))
 
     updated = 0
-    for _, row in matcher.not_match.copy().iterrows():
+    for i, row in matcher.not_match.copy().iterrows():
+        if i in getattr(matcher, "_ambiguous_identity_rows", ()):
+            continue
         candidate_codes = index.candidates(row[match])
         if not candidate_codes or not candidate_codes.issubset(known_codes):
             continue
-        possible = registry_codes.isin(candidate_codes)
-        mask = matcher.df[match].eq(row[match])
-        for column, converter, values in context:
-            raw = row[column]
-            if pd.isna(raw) or not str(raw).strip():
-                mask &= matcher.df[column].isna() if pd.isna(raw) else matcher.df[column].eq(raw)
-                continue
-            mask &= matcher.df[column].eq(raw)
-            value = converter(raw)
-            if not value:
-                possible &= False
-            else:
-                possible &= values.eq(value)
-        # A stale code, unknown context, or ambiguous locality is not guessed.
-        keys = registry.loc[possible, match]
+        keys = {key_by_code[c] for c in candidate_codes} & context.allowed(row)
         if len(keys) != 1:
             continue
-        key = keys.iloc[0]
+        key = next(iter(keys))
         if pd.isna(key) or not str(key).strip() or key_counts.get(key, 0) != 1:
             continue
-        updated += int(mask.sum())
-        matcher.df.loc[mask, match] = key
+        matcher.df.at[i, match] = key
+        updated += 1
     matcher._check_non_match(registry_keys.unique())
     log.info("Offline locality lookup matched %d distinct input rows", updated)
     return updated

@@ -17,6 +17,16 @@ Signatures reflect the local source snapshot. Data-dependent methods require pre
 
 ### `AddGeographicalInfo`
 
+The most detailed supplied level determines the identity being matched. All
+supplied province and region values constrain the candidate set, including
+when matching by ISTAT code. Context can be a name, code or (for provinces)
+abbreviation. Missing context is unrestricted; contradictory or unknown context
+leaves the record unresolved. Context is evaluated against the installed
+current registry, not a reconstruction of past administrative divisions.
+Matching never chooses an arbitrary official homonym. Optional localities and
+similarity are weaker evidence; review proposals before using them.
+
+
 - `__init__(self, df: pd.DataFrame)`
 - `set_comuni_tag(self, column_name: str)`
 - `set_province_tag(self, column_name: str)`

@@ -17,6 +17,8 @@ from geopy.extra.rate_limiter import RateLimiter
 
 from geo_ita.src.utils import *
 import geo_ita.src.config as cfg
+from geo_ita.src._administrative_history import load_history, normalize_code
+from geo_ita.src._matching_context import CandidateIndex, normalize_name, normalize_names, simplify_name, is_missing
 from geo_ita.src._localities import LocalityIndex, default_localities_path, apply_locality_matches
 from geo_ita.src._web_search import search_urls, web_search_enabled
 from geo_ita.src._data import (
@@ -54,6 +56,11 @@ class AddGeographicalInfo:
         self.df = None
         self.istat_registry = None
         self.not_match = None
+        self._blocked_approximate_rows = set()
+        self._ambiguous_identity_rows = set()
+        self._lookup = None
+        self.similarity_result = {}
+        self._similarity_rows = None
 
     @validate
     def set_comuni_tag(self, column_name: str):
@@ -100,6 +107,10 @@ class AddGeographicalInfo:
         if not self.detail_level:
             raise ValueError("No detail level set for matching.")
 
+        self._blocked_approximate_rows = set()
+        self._ambiguous_identity_rows = set()
+        self.similarity_result = {}
+        self._similarity_rows = None
         self._prepare_dataframe_for_matching()
         self._match_with_istat_registry()
 
@@ -110,94 +121,94 @@ class AddGeographicalInfo:
         """
         self.detail_level = dict(sorted(self.detail_level.items()))
         geo_columns = [name for name, _ in self.detail_level.values()]
-        self.df = self.original_df[geo_columns].copy().drop_duplicates()
+        self.df = self.original_df[geo_columns].copy().drop_duplicates().reset_index(drop=True)
         self.df[self.MATCH_COLUMN] = self.df[geo_columns[0]]
-        self.df = self.df[self.df[self.MATCH_COLUMN].notnull()]
+        self.df = self.df[~self.df[self.MATCH_COLUMN].map(is_missing)].copy()
 
     def _match_with_istat_registry(self):
-        # Match the dataframe with the ISTAT registry based on the detail levels
-        geo_level = list(self.detail_level.keys())[0]
-        geo_code = list(self.detail_level.values())[0][1]
-        self.istat_registry = get_df(geo_level)
-        geo_registry_tag = get_tag_registry(geo_code, geo_level)
-        self.istat_registry[self.MATCH_COLUMN] = self.istat_registry[geo_registry_tag]
-        if geo_code == CodeLevel.SIGLA:
-            self._run_sigla_match()
-        elif geo_code == CodeLevel.CODE:
-            self._run_code_match()
-        else:
-            self._run_denomination_match()
+        geo_level, (_, kind) = next(iter(self.detail_level.items()))
+        self.istat_registry = get_df(geo_level).copy()
+        # Province tables in older prepared snapshots omit the region code.
+        if (geo_level == GeoLevel.PROVINCIA and GeoLevel.REGIONE in self.detail_level
+                and cfg.TAG_CODICE_REGIONE not in self.istat_registry):
+            region_codes = get_df(GeoLevel.REGIONE).set_index(cfg.TAG_REGIONE)[cfg.TAG_CODICE_REGIONE]
+            self.istat_registry[cfg.TAG_CODICE_REGIONE] = self.istat_registry[cfg.TAG_REGIONE].map(region_codes)
+        self._lookup = CandidateIndex(self.istat_registry, self.MATCH_COLUMN, self.detail_level)
+        self._run_candidate_match(geo_level, kind)
 
     def _check_non_match(self, istat_values):
-        # Check for non-matching values in the dataframe
-        self.not_match = self.df[(~self.df[self.MATCH_COLUMN].isin(istat_values))]
+        self.not_match = self.df.loc[~self.df[self.MATCH_COLUMN].isin(istat_values)].copy()
         return self.not_match[self.MATCH_COLUMN].nunique()
 
-    def _run_sigla_match(self):
-        # Perform matching based on 'sigla' (abbreviation)
-        self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].str.lower().str.strip()
-        self.istat_registry[self.MATCH_COLUMN] = self.istat_registry[self.MATCH_COLUMN].str.lower()
-
-        istat_values = list(self.istat_registry[self.MATCH_COLUMN].unique())
-
-        n_not_match = self._check_non_match(istat_values)
-        n_tot = self.df[self.MATCH_COLUMN].nunique()
-        if n_not_match == 0:
-            log.info(f"Matching completed, found {n_tot} different sigle.")
+    def _run_candidate_match(self, level, kind):
+        """Resolve current identities first, then explicit historical evidence."""
+        lookup = self._lookup
+        source = self.detail_level[level][0]
+        if kind == CodeLevel.CODE:
+            def clean(raw):
+                parsed = normalize_code(raw)
+                return parsed if parsed is not None else str(raw)
         else:
-            log.warning(
-                f"Matched {n_tot - n_not_match} over {n_tot}. "
-                f"Missing {n_not_match} unique values ({n_not_match / n_tot:.1%}).")
-
-    def _run_code_match(self):
-        # Perform matching based on codes
-        self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].astype(int, errors='ignore')
-        self.istat_registry[self.MATCH_COLUMN] = self.istat_registry[self.MATCH_COLUMN].astype(int, errors='ignore')
-
-        istat_values = list(self.istat_registry[self.MATCH_COLUMN].unique())
-
-        n_not_match = self._check_non_match(istat_values)
-        n_tot = self.df[self.MATCH_COLUMN].nunique()
-
-        if n_not_match == 0:
-            log.info(f"Matching completed, found {n_tot} different codes.")
-        else:
-            log.warning(f"Matched {n_tot - n_not_match} over {n_tot}."
-                        f" Missing {n_not_match} unique values ({n_not_match / n_tot:.1%}).")
-
-    def _run_denomination_match(self):
-        self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].str.lower()
-
-        geo_level = list(self.detail_level.keys())[0]
-
-        self.df[self.MATCH_COLUMN] = _clean_denomination_text(self.df[self.MATCH_COLUMN])
-        self.istat_registry[self.MATCH_COLUMN] = _clean_denomination_text(self.istat_registry[self.MATCH_COLUMN])
-
-        if geo_level == GeoLevel.COMUNE:
-            self._test_if_df_contains_homonym_comuni()
-
-        self._find_any_bilingual_name()
-
-        self._rename_any_english_name()
-
-        if geo_level == GeoLevel.COMUNE:
-            self._find_any_variation_from_istat_history()
-
-        istat_values = list(self.istat_registry[self.MATCH_COLUMN].unique())
-
-        _ = self._check_non_match(istat_values)
-
-        self._try_custom_replace_denomination(istat_values)
-        n_not_match = self._check_non_match(istat_values)
-
-        n_tot = self.df[self.MATCH_COLUMN].nunique()
-        if n_not_match == 0:
-            log.info(f"Matching completed, found {n_tot} different names.")
-        else:
-            log.warning(f"Matched {n_tot - n_not_match} over {n_tot}.")
+            clean = normalize_name
+        self.df[self.MATCH_COLUMN] = self.df[source].map(clean).astype(object)
+        pending = []
+        for i, row in self.df.iterrows():
+            value = row[self.MATCH_COLUMN]
+            direct = lookup.candidates(value, kind)
+            compatible = lookup.compatible(direct, row)
+            if (key := lookup.unique(compatible)) is not None:
+                self.df.at[i, self.MATCH_COLUMN] = key
+            else:
+                pending.append((i, row, direct, compatible))
+                if len(compatible) > 1:
+                    self._ambiguous_identity_rows.add(i)
+                if direct:
+                    self._blocked_approximate_rows.add(i)
+        history = None
+        historic_names = {}
+        if pending and level in (GeoLevel.COMUNE, GeoLevel.PROVINCIA) and kind == CodeLevel.CODE:
+            if any(not direct for _, _, direct, _ in pending):
+                history = load_history(self.istat_registry if level == GeoLevel.COMUNE else get_df_comuni())
+        elif pending and level == GeoLevel.COMUNE and kind == CodeLevel.DENOMINATION:
+            # Include historical names even if a current homonym exists in a
+            # different province, e.g. Calliano (AT vs TN).
+            if any(not compatible for _, _, _, compatible in pending):
+                history = load_history(self.istat_registry)
+                historic_names = history.names(normalize_names)
+        for i, row, direct, compatible in pending:
+            if compatible:
+                # A current ambiguity cannot be overridden by a weaker alias.
+                continue
+            value = row[self.MATCH_COLUMN]
+            candidates = set()
+            if history is not None and kind == CodeLevel.CODE and not direct:
+                resolve = history.resolve_code if level == GeoLevel.COMUNE else history.resolve_province
+                key = lookup.key_by_code.get(resolve(value))
+                if key:
+                    candidates.add(key)
+            elif kind == CodeLevel.DENOMINATION:
+                old_codes = historic_names.get(value, set())
+                if old_codes:
+                    self._blocked_approximate_rows.add(i)
+                    if None in old_codes:
+                        continue
+                    candidates = {lookup.key_by_code[c] for c in old_codes if c in lookup.key_by_code}
+                elif not direct:
+                    # Relaxed spellings are a set of candidates, not a dict
+                    # that silently overwrites colliding names.
+                    candidates = lookup.simple.get(simplify_name(value), set())
+                    if candidates:
+                        self._blocked_approximate_rows.add(i)
+            compatible = lookup.compatible(candidates, row)
+            if len(compatible) > 1:
+                self._ambiguous_identity_rows.add(i)
+            if (key := lookup.unique(compatible)) is not None:
+                self.df.at[i, self.MATCH_COLUMN] = key
+        self._check_non_match(lookup.context.all_keys)
+        log.info("Matched %d of %d distinct input rows", len(self.df) - len(self.not_match), len(self.df))
 
     @validate
-    def get_not_matched_list(self) -> List[str]:
+    def get_not_matched_list(self) -> List[Union[str, int]]:
         # Get a list of values that did not match
         if self.not_match is None:
             raise Exception("Run simple match before getting list of not matched values.")
@@ -231,130 +242,6 @@ class AddGeographicalInfo:
         result = self.not_match[self.MATCH_COLUMN].nunique()
         return result
 
-    def _test_if_df_contains_homonym_comuni(self):
-        # Test if the dataframe contains homonym comuni (municipalities with the same name)
-        comuni_homonym_df = self._calculate_italian_comuni_homonym()
-        # Check if the dataset contains homonym comune
-        homonym_comuni_list = list(set(comuni_homonym_df[cfg.TAG_COMUNE]))
-        match_homonym_comuni = self.df[self.MATCH_COLUMN].isin([a.lower() for a in homonym_comuni_list])
-        if not match_homonym_comuni.any():
-            return
-
-        log.info(f"Found homonym comuni on dataset.")
-        if GeoLevel.PROVINCIA in self.detail_level:
-            geo_code = self.detail_level[GeoLevel.PROVINCIA][1]
-            detail_column = self.detail_level[GeoLevel.PROVINCIA][0]
-            registry_column_detail = get_tag_registry(geo_code, GeoLevel.PROVINCIA)
-        elif GeoLevel.REGIONE in self.detail_level:
-            geo_code = self.detail_level[GeoLevel.REGIONE][1]
-            detail_column = self.detail_level[GeoLevel.REGIONE][0]
-            registry_column_detail = get_tag_registry(geo_code, GeoLevel.REGIONE)
-        else:
-            log.warning(
-                "You can distinguish them only by using another geographic information (ex.: provincia or regione). "
-                "If you want to identify the right comune add provincia or regione detail or homonym comuni will be "
-                "ignored.")
-            self.df.loc[match_homonym_comuni, self.MATCH_COLUMN] = ""
-            return
-        log.info(f"The column {detail_column} will be used in order to found the right comune.")
-        comuni_homonym_df["key"] = comuni_homonym_df[cfg.TAG_COMUNE] + " " + comuni_homonym_df[registry_column_detail]
-        self.df = self._split_comuni_homonym(self.df, detail_column, comuni_homonym_df)
-        self.istat_registry = self._split_comuni_homonym(self.istat_registry, registry_column_detail, comuni_homonym_df)
-
-    def _calculate_italian_comuni_homonym(self):
-        # Calculate homonym comuni in Italy
-        df = self.istat_registry
-        df = df[[cfg.TAG_COMUNE, cfg.TAG_PROVINCIA, cfg.TAG_SIGLA, cfg.TAG_REGIONE]].copy()
-        for column in df.columns:
-            df[column] = df[column].str.lower()
-        df["name_count"] = df.groupby(cfg.TAG_COMUNE)[cfg.TAG_PROVINCIA].transform("count")
-        df = df[df["name_count"] > 1]
-        df.drop(columns=["name_count"], inplace=True)
-        df["new_name"] = df[cfg.TAG_COMUNE] + " " + df[cfg.TAG_SIGLA]
-        return df
-
-    @staticmethod
-    def _split_comuni_homonym(df, details_columns, comuni_homonym_df):
-        # Split homonym comuni in the dataframe
-        denomination_column = AddGeographicalInfo.MATCH_COLUMN
-
-        pos = df[denomination_column].isin(comuni_homonym_df[cfg.TAG_COMUNE].unique())
-        df[denomination_column] = df[denomination_column].where(~pos,
-                                                                df[denomination_column] + " " + df[
-                                                                    details_columns].astype(
-                                                                    str).str.lower())
-        df[denomination_column] = df[denomination_column].replace(comuni_homonym_df.set_index("key")["new_name"])
-        return df
-
-    def _find_any_bilingual_name(self):
-        # Find and replace bilingual names in the dataframe
-        geo_level = list(self.detail_level.keys())[0]
-        replace_multilanguage_name = get_double_languages_denomination(geo_level, self.istat_registry)
-
-        for k, v in replace_multilanguage_name.items():
-            self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(k, v)
-            self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(f"{k} {v}", v)
-            self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(f"{v} {k}", v)
-
-    def _rename_any_english_name(self):
-        # Rename any English names in the dataframe
-        s: pd.Series = self.df[self.MATCH_COLUMN].replace(cfg.rename_english_name)
-        match_english_name = s != self.df[self.MATCH_COLUMN]
-        if match_english_name.any():
-            replaces = self.df[match_english_name][self.MATCH_COLUMN].unique()
-            log.info(f"Replaced {len(replaces)} name written in english: {replaces}")
-            self.df[self.MATCH_COLUMN] = s
-
-    def _find_any_variation_from_istat_history(self, df_changes=None, i=0):
-        # Find any variations from ISTAT history
-        if df_changes is None:
-            df_changes = get_administrative_changes_df()
-            df_changes["new_denominazione_comune"] = df_changes["new_denominazione_comune"].where(
-                ~df_changes["new_denominazione_comune"].str.contains(r"/"),
-                df_changes["new_denominazione_comune"].str.split(r"/").str[0]
-            )
-            df_changes[cfg.TAG_COMUNE] = df_changes[cfg.TAG_COMUNE].where(
-                ~df_changes[cfg.TAG_COMUNE].str.contains(r"/"),
-                df_changes[cfg.TAG_COMUNE].str.split(r"/").apply(lambda x: x + [r"/".join(x), r"/".join(x[::-1])])
-            )
-            df_changes = df_changes.explode(cfg.TAG_COMUNE)
-            df_changes[cfg.TAG_COMUNE] = _clean_denomination_text(df_changes[cfg.TAG_COMUNE])
-            df_changes["new_denominazione_comune"] = _clean_denomination_text(df_changes["new_denominazione_comune"])
-            df_changes["data_decorrenza"] = pd.to_datetime(df_changes["data_decorrenza"], dayfirst=True)
-            df_changes.sort_values([cfg.TAG_COMUNE, "data_decorrenza"], ascending=False, inplace=True)
-            df_changes = df_changes.groupby(cfg.TAG_COMUNE)["new_denominazione_comune"].last().to_dict()
-
-        s: pd.Series = self.df[self.MATCH_COLUMN].where(
-            self.df[self.MATCH_COLUMN].isin(list(self.istat_registry[self.MATCH_COLUMN].unique())),
-            self.df[self.MATCH_COLUMN].replace(df_changes)
-        )
-        if (s != self.df[self.MATCH_COLUMN]).any():
-            replaces = s[(s != self.df[self.MATCH_COLUMN])].unique()
-            self.df[self.MATCH_COLUMN] = s
-            log.info(f"Match {len(replaces)} name that are no longer comuni:\n{replaces}")
-
-            # Check again for possible changes in istat registry for any old comune that need more than one change
-            # in order to find the current name of the comune.
-            replaces_correct = [name for name in replaces if name in self.istat_registry[self.MATCH_COLUMN].values]
-            if len(replaces_correct) > 0:
-                self._find_any_variation_from_istat_history(df_changes=df_changes, i=i + 1)
-
-    def _try_custom_replace_denomination(self, istat_values):
-        # Try custom replacements for denominations
-        list_den_not_found = self.get_not_matched_list()
-        dict_den_anag = {self._custom_replace_denomination(a): a for a in istat_values}
-        dict_den_not_found = {a: self._custom_replace_denomination(a) for a in list_den_not_found}
-        dict_den_not_found = {k: dict_den_anag[v] for k, v in dict_den_not_found.items() if v in dict_den_anag}
-        self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(dict_den_not_found)
-
-    @staticmethod
-    def _custom_replace_denomination(value):
-        # Custom replacement for denomination values
-        for v in cfg.clear_den_replace:
-            value = value.replace(v[0], v[1])
-        value = " ".join(value.split())
-        return value
-
     @staticmethod
     def _check_if_text_is_comune(value):
         # Check if the text is a valid comune
@@ -387,38 +274,14 @@ class AddGeographicalInfo:
         return comune
 
     def _check_matched_comune(self, row, value, match_dict):
-        # Check if the matched value is a valid comune
-        # Check if new value is/was a comune
-        if value is None or not str(value).strip():
+        if is_missing(value) or not self._lookup:
             return match_dict
-        info_new_value = get_geo_info_from_comune(comune=value, flag_find_frazioni=False)
-
-        if info_new_value is None:
-            log.debug(f"Value {value} is/was not a comune.")
-            return match_dict
-
-        replace_pos = (self.df[self.MATCH_COLUMN] == row[self.MATCH_COLUMN])
-
-        # If possible check if provincia or regione matched
-        if cfg.TAG_CODICE_PROVINCIA in row:
-            if row[cfg.TAG_CODICE_PROVINCIA] != info_new_value[cfg.TAG_CODICE_PROVINCIA]:
-                log.debug(f"Value {value} is a comune, but the provincia not matched: "
-                          f"{info_new_value[cfg.TAG_CODICE_PROVINCIA]} != {row[cfg.TAG_CODICE_PROVINCIA]}.")
-                return match_dict
-            else:
-                provincia_column = self.detail_level[GeoLevel.PROVINCIA][0]
-                replace_pos = replace_pos & (self.df[provincia_column] == row[provincia_column])
-
-        if cfg.TAG_CODICE_REGIONE in row:
-            if row[cfg.TAG_CODICE_REGIONE] != info_new_value[cfg.TAG_CODICE_REGIONE]:
-                log.debug(f"Value {value} is a comune, but the regione not matched: "
-                          f"{info_new_value[cfg.TAG_CODICE_REGIONE]} != {row[cfg.TAG_CODICE_REGIONE]}.")
-                return match_dict
-            elif cfg.TAG_CODICE_PROVINCIA not in row:
-                regione_column = self.detail_level[GeoLevel.REGIONE][0]
-                replace_pos = replace_pos & (self.df[regione_column] == row[regione_column])
-        self.df.loc[replace_pos, self.MATCH_COLUMN] = value
-        match_dict[row[self.MATCH_COLUMN]] = value
+        candidates = self._lookup.candidates(value, CodeLevel.DENOMINATION)
+        key = self._lookup.unique(self._lookup.compatible(candidates, row))
+        if key is not None and row.name in self.df.index:
+            if self.df.at[row.name, self.MATCH_COLUMN] not in self._lookup.context.all_keys:
+                self.df.at[row.name, self.MATCH_COLUMN] = key
+                match_dict[row[self.MATCH_COLUMN]] = self._lookup.label[key]
         return match_dict
 
     def run_find_frazioni_local(self, path=None):
@@ -439,7 +302,8 @@ class AddGeographicalInfo:
 
         if default_localities_path().is_file():
             self.run_find_frazioni_local()
-        if self.get_n_not_matched() == 0:
+        if not any(i not in self._blocked_approximate_rows and self._lookup.context.allowed(row)
+                   for i, row in self.not_match.iterrows()):
             return
         n = self.get_n_not_matched()
         log.info(f"Needed to find {n} distinct values, we will use the open source api Nominatim that need 1 second "
@@ -453,6 +317,8 @@ class AddGeographicalInfo:
 
         match_dict = {}
         for index, row in self.not_match.iterrows():
+            if index in self._blocked_approximate_rows or not self._lookup.context.allowed(row):
+                continue
             if (row[self.MATCH_COLUMN] is None) or (row[self.MATCH_COLUMN] == ""):
                 continue
             if cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT in row:
@@ -545,6 +411,8 @@ class AddGeographicalInfo:
 
         match_dict = {}
         for index, row in self.not_match.iterrows():
+            if index in self._blocked_approximate_rows or not self._lookup.context.allowed(row):
+                continue
             if (row[self.MATCH_COLUMN] is None) or (row[self.MATCH_COLUMN] == ""):
                 continue
             if cfg.TAG_PROVINCIA + self.SUFFIX_DEFAULT in row:
@@ -603,101 +471,99 @@ class AddGeographicalInfo:
 
         join_columns = [name for name, code in self.detail_level.values()]
         original_index = self.original_df.index
-        self.original_df = self.original_df.merge(self.df[[self.MATCH_COLUMN] + join_columns], on=join_columns,
-                                                  how="left")
-        self.original_df.index = original_index
+        original = self.original_df.merge(self.df[[self.MATCH_COLUMN] + join_columns],
+                                          on=join_columns, how="left", validate="many_to_one")
+        original.index = original_index
+        output_columns = [c for c in self.OUTPUT_COLUMNS if c in self.istat_registry]
+        registry = self.istat_registry[[self.MATCH_COLUMN] + output_columns].copy()
 
-        # Check column names in original dataset for any duplicates
-        output_columns = list(set(self.OUTPUT_COLUMNS).intersection(self.istat_registry.columns))
-        self.istat_registry = self.istat_registry[[self.MATCH_COLUMN] + output_columns]
-
-        check_duplicate_column_output(self.original_df, self.istat_registry, output_columns,
-                                      suffix,  handle_duplicate_column, log)
+        check_duplicate_column_output(original, registry, output_columns,
+                                      suffix, handle_duplicate_column, log)
         if add_missing:
             how = "outer" if not drop_not_match else "left"
         else:
             how = "inner" if drop_not_match else "left"
-
-        result = (
-            self.original_df
-            .merge(self.istat_registry, on=self.MATCH_COLUMN, how=how)
-        )
-        if how == "left":
-            self.original_df.index = original_index
-
+        result = original.merge(registry, on=self.MATCH_COLUMN, how=how, validate="many_to_one")
+        if how == "left" and len(result) == len(original_index):
+            result.index = original_index
         result.drop(columns=[self.MATCH_COLUMN], inplace=True)
         return result
 
     @validate
     def run_similarity_match(self, unique_flag: bool = False, threshold=cfg.min_acceptable_similarity):
-        # Run similarity matching for unmatched values
-        if unique_flag:
-            input_den = self.df[self.MATCH_COLUMN].values
-            registry_not_matched = [a for a in self.istat_registry[self.MATCH_COLUMN] if a not in input_den]
-            match_dict = self._find_match(registry_not_matched, self.get_not_matched_list(), unique=True,
-                                          threshold=threshold)
-            self.similarity_result = {v[0]: (k, v[1]) for k, v in match_dict.items()}
-        else:
-            self.similarity_result = self._find_match(self.get_not_matched_list(),
-                                                      self.istat_registry[self.MATCH_COLUMN],
-                                                      threshold=threshold)
-        n = len(self.similarity_result)
-        if n > 0:
-            log.info(f"Match {n} name by similarity:\n{self.similarity_result}")
-        else:
-            log.info("No match by similarity")
+        if self.not_match is None:
+            raise ValueError("Run simple match before similarity matching.")
+        if next(iter(self.detail_level.values()))[1] != CodeLevel.DENOMINATION:
+            raise ValueError("Similarity matching requires denominations.")
+        self.similarity_result = {}
+        self._similarity_rows = {}
+        already_used = set(self.df[self.MATCH_COLUMN]) if unique_flag else set()
+        cache = {}
+        proposed = {}
+        from collections import defaultdict
+        by_name = defaultdict(set)
+        by_key = defaultdict(set)
+        for i, row in self.not_match.iterrows():
+            if i in self._blocked_approximate_rows:
+                continue
+            value = row[self.MATCH_COLUMN]
+            allowed = self._lookup.context.allowed(row) - already_used
+            if not allowed:
+                continue
+            signature = (value, self._lookup.context.signature(row))
+            if signature not in cache:
+                best_score, best_keys = 0.0, set()
+                aliases = set().union(*(self._lookup.aliases_by_key[k] for k in allowed))
+                for alias in aliases:
+                    candidates = self._lookup.names[alias] & allowed
+                    score = difflib.SequenceMatcher(None, value, alias).ratio()
+                    if score > best_score:
+                        best_score, best_keys = score, candidates.copy()
+                    elif score == best_score:
+                        best_keys.update(candidates)
+                cache[signature] = (self._lookup.unique(best_keys), best_score)
+            key, score = cache[signature]
+            if key and score >= threshold:
+                proposed[i] = (value, key, score)
+                by_name[value].add(key)
+                by_key[key].add(value)
+        # A name-only public suggestion must not hide competing row contexts.
+        for i, (value, key, score) in proposed.items():
+            if len(by_name[value]) != 1 or (unique_flag and len(by_key[key]) != 1):
+                continue
+            self.similarity_result[value] = (self._lookup.label[key], score)
+            self._similarity_rows[i] = (value, key)
+        log.info("Found %d similarity suggestions", len(self.similarity_result))
 
     def get_similarity_result(self):
-        # Get the result of similarity matching
         return self.similarity_result
 
     def accept_similarity_result(self):
-        # Accept the similarity matching results
-        if self.similarity_result is not None:
-            self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(
-                {k: v[0] for k, v in self.similarity_result.items()})
-            _ = self._check_non_match(self.istat_registry[self.MATCH_COLUMN])
-        else:
-            raise Exception("Run 'run_similarity_match' before accept_similarity_result.")
+        if self._similarity_rows is None:
+            raise ValueError("Run similarity matching before accepting suggestions.")
+        for i, (value, key) in self._similarity_rows.items():
+            if (self.df.at[i, self.MATCH_COLUMN] == value and
+                    key in self._lookup.context.allowed(self.df.loc[i])):
+                self.df.at[i, self.MATCH_COLUMN] = key
+        self._check_non_match(self._lookup.context.all_keys)
 
     @validate
     def use_manual_match(self, manual_dict: Dict[str, str]):
-        # Use manual matching for unmatched values
-        geo_level = list(self.detail_level.keys())[0]
-        geo_code = list(self.detail_level.values())[0][1]
-
-        # Checks
-        if (geo_code != CodeLevel.DENOMINATION) or (geo_level != GeoLevel.COMUNE):
-            raise Exception("Run use_manual_match only to find comune by denomination.")
-
-        self.df[self.MATCH_COLUMN] = self.df[self.MATCH_COLUMN].replace(manual_dict)
-        _ = self._check_non_match(self.istat_registry[self.MATCH_COLUMN])
-
-    @staticmethod
-    def _find_match(not_match1, not_match2, threshold, unique=False) -> Dict:
-        """
-        Find the best match for each value in not_match1 from not_match2
-
-        Parameters
-        ----------
-        not_match1: Lista di nomi da abbinare ad un valore della lista not_match2
-        not_match2: Lista dei nomi a cui abbinare un valore della lista not_match1
-
-        Returns
-        Restituisce un dizionario contenente per ogni parola di not_match1 la parola più simile di not_match2 con il
-        relativo punteggio
-        """
-        match_dict = {}
-        for a in not_match1:
-            best_match = difflib.get_close_matches(a, not_match2, 1)
-            if len(best_match) > 0:
-                best_match = best_match[0]
-                score = difflib.SequenceMatcher(None, a, best_match).ratio()
-                if score > threshold:
-                    match_dict[a] = (best_match, score)
-                    if unique:
-                        not_match2.remove(best_match)
-        return match_dict
+        if self.not_match is None:
+            raise ValueError("Run simple match before manual matching.")
+        geo_level, (_, kind) = next(iter(self.detail_level.items()))
+        if kind != CodeLevel.DENOMINATION or geo_level != GeoLevel.COMUNE:
+            raise ValueError("Manual matching requires municipality denominations.")
+        replacements = {normalize_name(src): dst for src, dst in manual_dict.items()}
+        for i, row in self.not_match.iterrows():
+            value = replacements.get(row[self.MATCH_COLUMN])
+            if value is None:
+                continue
+            candidates = self._lookup.candidates(value, kind)
+            key = self._lookup.unique(self._lookup.compatible(candidates, row))
+            if key:
+                self.df.at[i, self.MATCH_COLUMN] = key
+        self._check_non_match(self._lookup.context.all_keys)
 
 
 def __find_coord_columns(df):
@@ -781,25 +647,21 @@ def __find_coordinates_system(df, lat=None, lon=None, geometry=None):
     if italy.crs is None:
         italy.set_crs(cfg.SHAPE_CRS, inplace=True)
     italy.to_crs("epsg:4326", inplace=True)
-    test_join = gpd.tools.sjoin(
-        test.set_crs(italy.crs, allow_override=True),
-        italy,
-        predicate='within'
-    )
+    test_join = gpd.tools.sjoin(test.set_crs(italy.crs, allow_override=True), italy, predicate='within')
 
     if test_join.shape[0] / n_test >= 0.8:
         log.info("Found coord system: epsg:4326")
         return "epsg:4326"
 
     italy.to_crs("epsg:32632", inplace=True)
-    test_join = gpd.tools.sjoin(test, italy, predicate='within')
+    test_join = gpd.tools.sjoin(test.set_crs(italy.crs, allow_override=True), italy, predicate='within')
 
     if test_join.shape[0] / n_test >= 0.8:
         log.info("Found coord system: epsg:32632")
         return "epsg:32632"
 
     italy.to_crs("epsg:3857", inplace=True)
-    test_join = gpd.tools.sjoin(test, italy, predicate='within')
+    test_join = gpd.tools.sjoin(test.set_crs(italy.crs, allow_override=True), italy, predicate='within')
 
     if test_join.shape[0] / n_test >= 0.8:
         log.info("Found coord system: epsg:3857")
@@ -818,10 +680,10 @@ def get_geo_info_from_comune(comune: str, provincia: str = None, regione: str = 
     addInfo.set_comuni_tag("comune")
     if provincia:
         addInfo.set_province_tag("provincia")
-    elif regione:
+    if regione:
         addInfo.set_regioni_tag("regione")
     addInfo.run_simple_match()
-    if flag_find_frazioni:
+    if flag_find_frazioni and addInfo.detail_level[GeoLevel.COMUNE][1] == CodeLevel.DENOMINATION:
         addInfo.run_find_frazioni()
     df = addInfo.get_result()
     if df[cfg.TAG_COMUNE].values[0] != df[cfg.TAG_COMUNE].values[0]:
@@ -921,15 +783,16 @@ def get_city_from_coordinates(
     geo_df = geo_df[["key_mapping", "geometry"]].drop_duplicates()  # Remove duplicate geometries
 
     # Ensure points are in the correct projection
-    geo_df["geometry"] = geo_df["geometry"].centroid
     geo_df = geo_df.to_crs(cfg.SHAPE_CRS)
+    if not geo_df.geometry.geom_type.eq("Point").all():
+        geo_df["geometry"] = geo_df["geometry"].centroid
 
     # Perform spatial join with city boundaries
     map_city = gpd.sjoin(geo_df, df_comuni, predicate="within", how="left")
 
     # Log missing points
     missing_points = map_city[map_city[cfg.TAG_COMUNE].isna() & (~map_city["geometry"].is_empty)]["geometry"].unique()
-    if missing_points:
+    if len(missing_points):
         log.warning(f"Unable to find the city for {len(missing_points)} points: "
                     f"{[(pt.x, pt.y) for pt in missing_points]}")
     else:

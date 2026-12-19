@@ -3,6 +3,8 @@ import shutil
 from datetime import datetime
 import logging
 import geopandas as gpd
+import numpy as np
+import pandas as pd
 import sdmx
 import urllib.request
 import zipfile
@@ -202,7 +204,7 @@ def create_administrative_changes_df():
     df = pd.read_pickle(path)
     __rename_columns(df, cfg.variazioni_amministrative["column_rename"])
     df = df[df["tipo_variazione"].isin(["ES", "CD"])]
-    df["Contenuto del provvedimento"].fillna("", inplace=True)
+    df["Contenuto del provvedimento"] = df["Contenuto del provvedimento"].fillna("")
     df = df[~df["Contenuto del provvedimento"].str.contains("accanto alla denominazione in lingua italiana")]
     # Ensure specific columns have integer types, catching errors
     for tag in [cfg.TAG_CODICE_COMUNE, cfg.TAG_CODICE_PROVINCIA, cfg.TAG_CODICE_REGIONE]:
@@ -224,7 +226,9 @@ def _get_popolazione_df():
     Restituisce un dataset contenente la popolazione dei singoli comuni italiani (dato ISTAT)
     """
     path = root_path / Path(cfg.popolazione_comuni["path"])
-    df = pd.read_pickle(path / Path(path))
+    df = pd.read_pickle(path)
+    registry = pd.read_pickle(root_path / Path(cfg.registry_comuni["path"]))
+    df = _align_population_to_registry(df, registry)
     __rename_columns(df, cfg.popolazione_comuni["column_rename"])
     df = df[df[cfg.TAG_CODICE_COMUNE].notnull()]
     df[cfg.TAG_CODICE_COMUNE] = df[cfg.TAG_CODICE_COMUNE].astype(int)
@@ -294,7 +298,7 @@ def _calculate_area_from_shape(df):
     df = gpd.GeoDataFrame(
         df, geometry="geometry"
     )
-    df.crs = {'init': cfg.SHAPE_CRS}
+    df.crs = cfg.SHAPE_CRS
     df[cfg.TAG_SUPERFICIE] = df["geometry"].area / 10 ** 6  # Convert to km2
     return pd.DataFrame(df)
 
@@ -327,7 +331,7 @@ def create_df_province():
         list(cfg.registry_comuni["column_rename"].values()) + [cfg.TAG_PROVINCIA + cfg.TAG_ITA_STRANIERA]]
     popolazione = _get_popolazione_df()[cfg.popolazione_comuni["column_rename"].values()]
     df = registry.merge(popolazione, how="left", on=cfg.TAG_CODICE_COMUNE)
-    df["sigla"].fillna("NAN", inplace=True)
+    df["sigla"] = df["sigla"].fillna("NAN")
     df = \
     df.groupby([cfg.TAG_PROVINCIA, cfg.TAG_PROVINCIA + cfg.TAG_ITA_STRANIERA, cfg.TAG_CODICE_PROVINCIA, cfg.TAG_SIGLA,
                 cfg.TAG_REGIONE, cfg.TAG_AREA_GEOGRAFICA])[
@@ -357,7 +361,7 @@ def create_df_regioni():
         list(cfg.registry_comuni["column_rename"].values()) + [cfg.TAG_REGIONE + cfg.TAG_ITA_STRANIERA]]
     popolazione = _get_popolazione_df()[cfg.popolazione_comuni["column_rename"].values()]
     df = registry.merge(popolazione, how="left", on=cfg.TAG_CODICE_COMUNE)
-    df["sigla"].fillna("NAN", inplace=True)
+    df["sigla"] = df["sigla"].fillna("NAN")
     df = df.groupby(
         [cfg.TAG_REGIONE, cfg.TAG_CODICE_REGIONE, cfg.TAG_REGIONE + cfg.TAG_ITA_STRANIERA, cfg.TAG_AREA_GEOGRAFICA])[
         [cfg.TAG_POPOLAZIONE]].sum().reset_index()
@@ -490,68 +494,171 @@ def create_df():
     create_administrative_changes_df()
 
 
-def _fetch_registry_for_year(year: int):
-    """
-    Downloads and processes the ISTAT registry of Italian comuni for the specified year.
+# The official ISTAT registry exposes the equivalent municipality codes in
+# the territorial classification with 107 provinces (2017–2025).
+_POPULATION_CODE_ALIAS = "Codice Comune numerico con 107 Province (dal 2017 al 2025)"
+_REGISTRY_CODE = "Codice Comune formato alfanumerico"
 
-    Parameters:
-    - year (int): The target year for the ISTAT registry.
 
-    Returns:
-    None: Saves the processed DataFrame as a pickle file.
-    """
-
-    link = cfg.registry_comuni["link"]
-    path = root_path / Path(cfg.registry_comuni["path"]).with_suffix(".xls")
-
-    # Download the registry file
-    _download_file(link, path)
-
-    # Load the Excel file into a DataFrame
-    df = pd.read_excel(path, keep_default_na=False)
-
-    # Remove the downloaded Excel file
-    os.remove(path.with_suffix(".xls"))
-
-    # Save the DataFrame as a pickle file
-    pickle_path = path.with_suffix(".pkl")
-    df.to_pickle(pickle_path)
-
-    logging.info(f"Restore previous the registry of the year {year}")
-    variation_link = "https://www.anagrafenazionale.interno.it/wp-content/uploads/ANPR_archivio_comuni.csv"
-    path, _ = os.path.split(path)
-    path = path / Path("ANPR_archivio_comuni.csv")
-    _download_file(variation_link, path)
-    df_var = pd.read_csv(path)
-    df_var["DATAISTITUZIONE"] = pd.to_datetime(df_var["DATAISTITUZIONE"])
-    df_var = df_var[
-        (df_var["DATAISTITUZIONE"] <= f"{year}-01-01")
-        &
-        (df_var["DATACESSAZIONE"] > f"{year}-01-01")
-    ]
-    rename_dict = {
-        "DENOMINAZIONE_IT": "Denominazione in italiano",
-        "CODISTAT": "Codice Comune formato alfanumerico",
-        "IDPROVINCIAISTAT": "Codice Provincia (Storico)(1)",
-        "Denominazione (Italiana e straniera)": "Denominazione (Italiana e straniera)",
-    }
-    df_var["Denominazione (Italiana e straniera)"] = np.where(
-        df_var["ALTRADENOMINAZIONE"].notnull(),
-        df_var["DENOMINAZIONE_IT"] + "/" + df_var["ALTRADENOMINAZIONE"],
-        df_var["DENOMINAZIONE_IT"]
+def _attach_population_alias(registry, istat_reference):
+    """Retain the official crosswalk for municipalities in the target registry."""
+    result = registry.copy()
+    if _POPULATION_CODE_ALIAS not in istat_reference:
+        # Some older/future source schemas may not expose this crosswalk.
+        # Direct code matches still work; reconciliation will reject gaps.
+        result[_POPULATION_CODE_ALIAS] = ""
+        return result
+    current = pd.to_numeric(istat_reference[_REGISTRY_CODE], errors="raise").astype(int)
+    legacy = pd.to_numeric(istat_reference[_POPULATION_CODE_ALIAS], errors="coerce")
+    if not current.is_unique:
+        raise ValueError("Duplicate municipality codes in ISTAT reference")
+    aliases = legacy.astype("Int64")
+    result[_POPULATION_CODE_ALIAS] = (
+        result[_REGISTRY_CODE].map(pd.Series(aliases.array, index=current))
+        .astype("Int64").astype("string").fillna("").astype(object)
     )
+    return result
 
-    df_var = df_var[list(rename_dict.keys())]
-    df_var.rename(columns=rename_dict, inplace=True)
-    df_var["Denominazione in italiano"] = _clean_denomination(df_var["Denominazione in italiano"])
-    df_var["Denominazione (Italiana e straniera)"] = _clean_denomination(df_var["Denominazione (Italiana e straniera)"])
-    column_merge = "Codice Provincia (Storico)(1)"
-    columns_add = list(set(cfg.registry_comuni["column_rename"].keys()) - set(rename_dict.values()))
-    columns_add.append(column_merge)
-    df = df[columns_add].drop_duplicates()
-    df = df_var.merge(df, how="left", on="Codice Provincia (Storico)(1)")
 
-    df.to_pickle(pickle_path)
+def _align_population_to_registry(data, registry):
+    """Reconcile SDMX codes to the registry; reject ambiguous or partial joins."""
+    code_col = "Codice Comune"
+    pop_col = "Popolazione"
+    result = data[[code_col, pop_col]].copy()
+    population_codes = pd.to_numeric(result[code_col], errors="raise")
+    target_codes = pd.to_numeric(registry[_REGISTRY_CODE], errors="raise")
+    for codes in (population_codes, target_codes):
+        if (codes.isna().any() or not np.isfinite(codes).all()
+                or not codes.eq(codes.round()).all() or not codes.between(1, 999999).all()
+                or not codes.is_unique):
+            raise ValueError("Invalid or duplicate municipality codes")
+    result[code_col] = population_codes.astype(int)
+    target_codes = target_codes.astype(int)
+    result[pop_col] = pd.to_numeric(result[pop_col], errors="raise")
+    values = result[pop_col]
+    if values.isna().any() or not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("Missing or invalid population values")
+    total = values.sum()
+    expected = set(target_codes)
+    original = set(result[code_col])
+    missing = expected - original
+    extra = original - expected
+    if missing or extra:
+        if _POPULATION_CODE_ALIAS not in registry:
+            raise ValueError("Population and registry codes differ; ISTAT crosswalk missing")
+        pairs = pd.DataFrame({
+            "new": target_codes,
+            "old": pd.to_numeric(registry[_POPULATION_CODE_ALIAS], errors="coerce"),
+        }).dropna()
+        # Direct matches take priority, but any fallback must be one-to-one
+        # and backed by the official table, never by a guessed name or prefix.
+        pairs = pairs[pairs["old"].isin(extra) & pairs["new"].isin(missing)]
+        if (not pairs["old"].is_unique or not pairs["new"].is_unique
+                or set(pairs["old"]) != extra or set(pairs["new"]) != missing):
+            raise ValueError(
+                f"Population/registry mismatch: {len(missing)} missing, "
+                f"{len(extra)} unexpected codes; a complete one-to-one "
+                "ISTAT crosswalk is required"
+            )
+        mapping = dict(zip(pairs["old"].astype(int), pairs["new"].astype(int)))
+        result[code_col] = result[code_col].replace(mapping)
+        log.info("Reconciled %d old municipality codes", len(mapping))
+    if (not result[code_col].is_unique or set(result[code_col]) != expected
+            or len(result) != len(registry) or result[pop_col].sum() != total):
+        raise ValueError("Population reconciliation changed coverage or population total")
+    result[code_col] = result[code_col].astype(str).str.zfill(6)
+    return result
+
+
+def _build_registry_for_year(istat_df, anpr_df, year):
+    """Build the 1 January registry with province keys compatible with COD_PROV.
+
+    ANPR uses statistical metropolitan codes for some provinces; use the
+    official ISTAT crosswalk instead of treating both code systems as identical.
+    Province labels are taken from the downloaded ISTAT registry, as before;
+    historical provinces absent from that registry must be resolved separately.
+    """
+    province = "Codice Provincia (Storico)(1)"
+    uts = "Codice dell'Unità territoriale sovracomunale \n(valida a fini statistici)"
+    municipality = "Codice Comune formato alfanumerico"
+    name = "Denominazione in italiano"
+    bilingual = "Denominazione (Italiana e straniera)"
+    region = "Codice Regione"
+    # Both code types map to the historical province identifier used by
+    # shape_province (COD_PROV), e.g. 312 -> 112 and 318 -> 118 in 2026.
+    reference = istat_df.copy()
+    reference[province] = pd.to_numeric(reference[province], errors="raise").astype(int)
+    reference[uts] = pd.to_numeric(reference[uts], errors="raise").astype(int)
+    code_map = pd.concat([
+        reference[[province]].assign(anpr_province=reference[province]),
+        reference[[province]].assign(anpr_province=reference[uts]),
+    ]).drop_duplicates()
+    if not code_map["anpr_province"].is_unique:
+        raise ValueError("Ambiguous ISTAT historical/statistical province crosswalk")
+
+    as_of = f"{year}-01-01"
+    archive = anpr_df.copy()
+    for col in ("DATAISTITUZIONE", "DATACESSAZIONE"):
+        archive[col] = archive[col].astype(str)
+        if not archive[col].str.fullmatch(r"\d{4}-\d{2}-\d{2}").all():
+            raise ValueError(f"Unexpected ANPR date format in {col}")
+    active = archive.loc[
+        (archive["DATAISTITUZIONE"] <= as_of)
+        & (archive["DATACESSAZIONE"] > as_of)
+    ].copy()
+    if active.empty:
+        raise ValueError(f"No active ANPR municipalities on {as_of}")
+    active[municipality] = pd.to_numeric(active["CODISTAT"], errors="raise").astype(int)
+    active["anpr_province"] = pd.to_numeric(active["IDPROVINCIAISTAT"], errors="raise").astype(int)
+    active = active.merge(code_map, on="anpr_province", how="left", validate="many_to_one")
+    if active[province].isna().any():
+        missing = active.loc[active[province].isna(), "anpr_province"].unique()
+        raise ValueError(f"ANPR province codes absent from ISTAT crosswalk: {missing.tolist()}")
+    active[province] = active[province].astype(int)
+    active[name] = _clean_denomination(active["DENOMINAZIONE_IT"])
+    other = active["ALTRADENOMINAZIONE"].fillna("").astype(str).str.strip()
+    active[bilingual] = _clean_denomination(active["DENOMINAZIONE_IT"].where(
+        other.eq(""), active["DENOMINAZIONE_IT"] + "/" + other
+    ))
+    active["_anpr_region"] = pd.to_numeric(active["IDREGIONE"], errors="raise").astype(int)
+    if not active[municipality].is_unique:
+        raise ValueError(f"Duplicate active ANPR municipality codes on {as_of}")
+
+    columns = list(cfg.registry_comuni["column_rename"])
+    metadata_columns = [c for c in columns if c not in (municipality, name, bilingual)]
+    metadata = reference[metadata_columns].drop_duplicates()
+    if not metadata[province].is_unique:
+        raise ValueError("Conflicting ISTAT province metadata: cannot join unambiguously")
+    result = active[[name, municipality, province, bilingual, "_anpr_region"]].merge(
+        metadata, on=province, how="left", validate="many_to_one"
+    )
+    if result[columns].isna().any().any():
+        raise ValueError("Incomplete registry after the ISTAT province join")
+    if not pd.to_numeric(result[region], errors="raise").eq(result["_anpr_region"]).all():
+        raise ValueError("ANPR and ISTAT disagree on the region of at least one municipality")
+    result = result[columns].copy()
+    for col in (municipality, province, region):
+        result[col] = pd.to_numeric(result[col], errors="raise").astype(int)
+    return _attach_population_alias(result, istat_df)
+
+
+def _fetch_registry_for_year(year: int):
+    """Download and validate the municipality registry as of 1 January."""
+    pickle_path = root_path / Path(cfg.registry_comuni["path"])
+    excel_path = pickle_path.with_suffix(".xlsx")
+    _download_file(cfg.registry_comuni["link"], excel_path)
+    istat_df = pd.read_excel(excel_path, keep_default_na=False)
+
+    variation_link = "https://www.anagrafenazionale.interno.it/wp-content/uploads/ANPR_archivio_comuni.csv"
+    anpr_path = pickle_path.parent / "ANPR_archivio_comuni.csv"
+    _download_file(variation_link, anpr_path)
+    anpr_df = pd.read_csv(anpr_path, dtype=str, keep_default_na=False)
+    result = _build_registry_for_year(istat_df, anpr_df, year)
+    tmp = pickle_path.with_suffix(".tmp")
+    result.to_pickle(tmp)
+    os.replace(tmp, pickle_path)
+    excel_path.unlink()
+    log.info("Saved registry for 1 January %s: %s municipalities", year, len(result))
     return
 
 
@@ -583,15 +690,48 @@ def _clean_denomination(series):
 
 def _update_population_info(year):
     path = root_path / Path(cfg.popolazione_comuni["path"])
-    istat = sdmx.Client('ISTAT')
-    key = dict(FREQ='A', ETA='TOTAL', SESSO="9", STACIVX="99", TIPO_INDDEM="JAN")
-    params = dict(startPeriod=f'{year}-01-01', endPeriod=f'{year}-01-01')
-    data = istat.data('22_289', key=key, params=params).data
-    data = sdmx.to_pandas(data[0]).reset_index()
-    data = data[data["ITTER107"].astype(str).str.isnumeric()]
-    data = data[["ITTER107", "value"]]
+    istat = sdmx.Client("ISTAT")
+
+    key = dict(
+        FREQ="A",
+        AGE="TOTAL",
+        SEX="9",
+        MARITAL_STATUS="99",
+        DATA_TYPE="JAN"
+    )
+
+    params = dict(
+        startPeriod=str(year - 1),
+        endPeriod=str(year + 1)
+    )
+
+    response = istat.data("22_289", key=key, params=params)
+    data = sdmx.to_pandas(response.data[0]).reset_index()
+
+    data = data[
+        data["TIME_PERIOD"].astype(str).str[:4] == str(year)
+    ].copy()
+
+    data = data[
+        data["REF_AREA"].astype(str).str.fullmatch(r"\d{6}")
+    ]
+
+    data = data[["REF_AREA", "value"]]
     data.columns = ["Codice Comune", "Popolazione"]
-    data.to_pickle(path)
+
+    if data.empty or not data["Codice Comune"].is_unique:
+        raise ValueError("Dati popolazione mancanti o duplicati")
+
+    registry = pd.read_pickle(root_path / Path(cfg.registry_comuni["path"]))
+    data = _align_population_to_registry(data, registry)
+
+    print(f"Anno: {year}")
+    print(f"Comuni recuperati: {len(data)}")
+    print(f"Popolazione totale: {data['Popolazione'].sum():,.0f}")
+
+    tmp = path.with_suffix(".tmp")
+    data.to_pickle(tmp)
+    os.replace(tmp, path)
 
 
 def _update_shape_comuni(year, i=0, force_year=False):
@@ -627,7 +767,7 @@ def _update_shape_comuni(year, i=0, force_year=False):
     log.info("Start unzipping the file")
     start = datetime.now()
     with zipfile.ZipFile(file_path, 'r') as zip_ref:
-        zip_ref.extractall(folder_path)
+        zip_ref.extractall(new_file_path)
     os.remove(file_path)
     end = datetime.now()
     log.info("Unzipping ended in {}".format(end - start))

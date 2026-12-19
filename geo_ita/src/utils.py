@@ -72,7 +72,8 @@ def infer_geographical_category(list_values: List[Union[str, int, float]]) -> Co
         infer_geographical_category
     """
     # Filter out NaN and None values
-    list_values = [x for x in list_values if str(x) != 'nan' and x is not None]
+    list_values = [x for x in list_values if not pd.isna(x) and
+                   str(x).strip().casefold() not in {"", "-", "—", "nan", "null", "<na>", "n/a", "n.d."}]
 
     n_tot = len(list_values)
 
@@ -81,13 +82,13 @@ def infer_geographical_category(list_values: List[Union[str, int, float]]) -> Co
 
     # Check if the majority of values are numeric (potentially ISTAT codes)
     code_count = sum((isinstance(item, (int, float, np.integer, np.floating)) or
-                      (isinstance(item, str) and item.isdigit())) for item in list_values)
+                      (isinstance(item, str) and bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", item.strip())))) for item in list_values)
 
     if code_count / n_tot > 0.8:
         return CodeLevel.CODE
 
     # Check if the majority of values are 2-letter abbreviations
-    sigla_count = sum(isinstance(item, str) and item.isalpha() and len(item) == 2 for item in list_values)
+    sigla_count = sum(isinstance(item, str) and item.strip().isalpha() and len(item.strip()) == 2 for item in list_values)
     if sigla_count / n_tot > 0.8:
         return CodeLevel.SIGLA
 

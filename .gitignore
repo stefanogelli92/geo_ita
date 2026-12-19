@@ -25,3 +25,7 @@ dist/
 # Legacy generated test plots (keep usage_* documentation images)
 /Test/test_*.html
 /Test/test_*.png
+
+# Local benchmark inputs and generated outputs
+/benchmark_output/
+.venv312/

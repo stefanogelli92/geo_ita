@@ -16,9 +16,42 @@ territorial information.
 | `geo_ita.data_enrichment` | Geographic matching, geocoding, reverse geocoding, distance-based grouping, population estimates and data quality |
 | `geo_ita.plot` | Static and interactive choropleth maps and point maps |
 
+## Real-world benchmark: geographic data quality
+
+Can a customer or site registry be linked to the correct Italian municipality
+when names, administrative codes and localities are inconsistent or outdated?
+
+To evaluate this workflow on real data, we use the open **Italian pharmacy
+registry** published by the Ministry of Health: 20,784 active records on
+18 December 2026, compared with the local ISTAT 2026 registry and an offline
+OpenStreetMap locality index. This is a reproducible proxy for enterprise data,
+not a claim that the public dataset can be cleaned automatically.
+
+| Matching input | Comparable records | Agreement | Disagreement | Unresolved |
+| --- | ---: | ---: | ---: | ---: |
+| Normalized name + province (baseline) | 20,383 | 20,222 | 0 | 161 |
+| Municipality + province, before fix | 20,383 | 20,306 | 15 | 62 |
+| Municipality + province, geo_ita | 20,383 | 20,284 | 0 | 99 |
+| Locality + province, before fix | 3,307 | 2,112 | 223 | 972 |
+| Locality + province, geo_ita | 3,307 | 2,199 | 91 | 1,017 |
+
+The geo_ita rows include offline locality matching. For name matching, all 15
+previous disagreements were removed, including **Paternò (CT)** and
+**Calliano Monferrato (AT)**. The stricter method intentionally leaves some
+records with outdated province information unresolved. Historical code matching
+also reconciled all 464 records with an official previous/current code
+crosswalk. The crosswalk is shared with the resolver, so this is not an
+independent accuracy test.
+
+Agreement means consistency with the declared municipality code (or its known
+official successor); it does not prove that the declared value is correct.
+Unresolved records and disagreements require review.
+
+[Benchmark methodology, real record examples and reproduction instructions](docs/benchmark-pharmacies.md).
+
 ## Installation and data
 
-The project is maintained on the `dev` branch. Python 3.10 or 3.11 is recommended for the current dependency set. A clean, independently verified
+The project is maintained on the `dev` branch. Python 3.12 is the tested development environment. A clean, independently verified
 package release is not yet available. For development, clone the repository and install
 its dependencies in a dedicated environment:
 
@@ -33,7 +66,7 @@ python -m pip install -r requirements.txt
 
 Run examples from the repository root. The current source expects prepared data under
 `geo_ita/data_sources/`; these files are not tracked in Git. Keep your existing trusted
-local data directory. A fresh clone alone is not sufficient for dataset-dependent examples. The local maintenance archive includes the recovered prepared 2024-era snapshot (7,899 municipalities, 107 provinces, 20 regions). It is not a new official data release.
+local data directory. A fresh clone alone is not sufficient for dataset-dependent examples. The benchmark uses a locally prepared 2026 snapshot (7,896 municipalities, 110 provinces, 20 regions). Results depend on the snapshot installed locally.
 The legacy `update_data_istat()` function can refresh local data but is not yet verified
 as a complete fresh-install bootstrap. Do not run it over your only copy of the datasets.
 
@@ -73,6 +106,9 @@ result = matcher.get_result()
 
 The matching workflow supports official codes, bilingual names, administrative changes,
 offline locality lookup, optional web-assisted searches and explicit manual corrections.
+When province and region are supplied, both constrain the candidate search.
+Ambiguous identities are not guessed. See [historical administrative identifiers](docs/administrative-history.md)
+for changing ISTAT codes.
 
 ### Detect geographic inconsistencies
 

@@ -54,7 +54,12 @@ result = matcher.get_result()
 Only unresolved municipality names are processed. Aliases matching multiple municipality
 codes remain unresolved unless the provided province/region uniquely identifies a
 candidate. Conflicting context and unknown/stale municipality codes are not guessed.
-The lookup resolves to the current registry's existing matching key.
+The lookup resolves to a unique current registry identifier. It cannot
+override an ambiguity between official municipality candidates. A locality
+with the same name as a municipality in another province can be resolved
+only if the locality index and supplied context identify one candidate.
+Context refers to the current registry; outdated province abbreviations may
+therefore leave a record unresolved.
 
 The existing `run_find_frazioni()` method automatically tries the local index if present,
 then uses Nominatim for remaining cases. For strictly offline matching, call

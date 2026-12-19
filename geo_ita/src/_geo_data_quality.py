@@ -17,6 +17,7 @@ import numpy as np
 from shapely import Point
 import xyzservices.providers as xyz
 
+from geo_ita.src._administrative_history import normalize_code
 from geo_ita.src._data_enrichment import AddGeographicalInfo, get_city_from_coordinates, _create_geo_dataframe, _get_margins
 from geo_ita.src.utils import GeoLevel, CodeLevel, infer_geographical_category, get_tag_registry, \
     test_column_in_dataframe, Check
@@ -112,14 +113,14 @@ class GeoDataQuality:
         if original_code == CodeLevel.DENOMINATION:
             self.original_df[tag] = self._clean_denomination(self.original_df[original_column])
         elif original_code == CodeLevel.CODE:
-            self.original_df[tag] = self.original_df[original_column].astype("Int", errors="coerce")
+            self.original_df[tag] = self.original_df[original_column].map(normalize_code).astype("Int64")
         else:
             self.original_df[tag] = self.original_df[original_column]
 
         # Check for missing values
         self.original_df[tag + self.CHECK_SUFFIX] = self.original_df[original_column].isna()
 
-    def _second_check(self, geo_level):
+    def _second_check(self, geo_level, matched_codes=None):
         original_code = self.detail_level[geo_level][1]
         tag = get_tag_registry(CodeLevel.DENOMINATION, geo_level)
 
@@ -140,12 +141,25 @@ class GeoDataQuality:
             self.original_df.loc[wrong_position, tag + self.CHECK_SUFFIX] = True
             self.original_df.loc[wrong_position, tag + self.CORRECTION_SUFFIX] = self.original_df.loc[
                 wrong_position, tag + "_" + geo_level]
+        elif original_code == CodeLevel.CODE and matched_codes is not None:
+            current_codes = matched_codes.map(normalize_code).astype("Int64")
+            # get_result preserves row order; align by position, not input index.
+            current_codes.index = self.original_df.index
+            original_codes = self.original_df[self.detail_level[geo_level][0]].map(normalize_code).astype("Int64")
+            changed = current_codes.notna() & original_codes.notna() & current_codes.ne(original_codes).fillna(False)
+            self.original_df.loc[changed, tag + self.CHECK_SUFFIX] = True
+            self.original_df.loc[changed, tag + self.CORRECTION_SUFFIX] = current_codes[changed].astype(object)
 
     def _check_two_level(self, level1, level2):
         tag = get_tag_registry(CodeLevel.DENOMINATION, level1)
         check_pos = (self.original_df[tag + "_" + level2].notnull() &
                      (self.original_df[tag + "_" + level2] != self.original_df[tag + "_" + level1]))
         self.original_df.loc[check_pos, tag + self.CHECK_SUFFIX] = True
+        if self.detail_level[level1][1] == CodeLevel.CODE:
+            # Do not place a denomination in a numeric-code correction column,
+            # or claim a proposed code is valid when other context conflicts.
+            self.original_df.loc[check_pos, tag + self.CORRECTION_SUFFIX] = None
+            return
         fill_na_pos = check_pos & self.original_df[tag + "_" + level1].isna() & self.original_df[
             tag + self.CORRECTION_SUFFIX].isna()
         self.original_df.loc[fill_na_pos, tag + self.CORRECTION_SUFFIX] = self.original_df.loc[
@@ -203,7 +217,8 @@ class GeoDataQuality:
         self.original_df[cfg.TAG_REGIONE + "_" + GeoLevel.REGIONE] = self._clean_denomination(
             check_df[cfg.TAG_REGIONE + self.DATA_QUALITY_CHECK_TAG])
 
-        self._second_check(GeoLevel.REGIONE)
+        code_column = get_tag_registry(CodeLevel.CODE, GeoLevel.REGIONE) + self.DATA_QUALITY_CHECK_TAG
+        self._second_check(GeoLevel.REGIONE, check_df.get(code_column))
 
     def _check_provincia(self):
         self._first_check(GeoLevel.PROVINCIA)
@@ -224,7 +239,8 @@ class GeoDataQuality:
         self.original_df[cfg.TAG_PROVINCIA + "_" + GeoLevel.PROVINCIA] = self._clean_denomination(
             check_df[cfg.TAG_PROVINCIA + self.DATA_QUALITY_CHECK_TAG])
 
-        self._second_check(GeoLevel.PROVINCIA)
+        code_column = get_tag_registry(CodeLevel.CODE, GeoLevel.PROVINCIA) + self.DATA_QUALITY_CHECK_TAG
+        self._second_check(GeoLevel.PROVINCIA, check_df.get(code_column))
 
     def _check_comune(self):
         self._first_check(GeoLevel.COMUNE)
@@ -253,7 +269,8 @@ class GeoDataQuality:
         self.original_df[cfg.TAG_COMUNE + "_" + GeoLevel.COMUNE] = self._clean_denomination(
             check_df[cfg.TAG_COMUNE + self.DATA_QUALITY_CHECK_TAG])
 
-        self._second_check(GeoLevel.COMUNE)
+        code_column = get_tag_registry(CodeLevel.CODE, GeoLevel.COMUNE) + self.DATA_QUALITY_CHECK_TAG
+        self._second_check(GeoLevel.COMUNE, check_df.get(code_column))
 
     def _check_coordinates(self):
         self._first_check(GeoLevel.COORDINATES)
