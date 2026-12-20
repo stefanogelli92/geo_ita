@@ -16,7 +16,7 @@ same table from one step to the next.
 | Section | What it provides | Python modules |
 |---|---|---|
 | [1. Public data for Italy](#public-data-for-italy) | Administrative codes, names, boundaries, area, population, postal codes and historical references | `geo_ita.data`, `geo_ita.postal` |
-| [2. Geographic enrichment and analysis](#geographic-enrichment-and-analysis) | Match places, add geographic attributes, work with coordinates, group nearby points and check records | `geo_ita.batch`, `geo_ita.data_enrichment` |
+| [2. Geographic enrichment and analysis](#geographic-enrichment-and-analysis) | Match places, add geographic attributes, work with coordinates, group nearby points and check records | `geo_ita.batch`, `geo_ita.data_enrichment`, `geo_ita.spatial` |
 | [3. Maps and visualisation](#maps-and-visualisation) | Static and interactive maps of your own measures by area or point | `geo_ita.plot` |
 
 If you already have a measure by region, go straight to [mapping a table](#map-an-existing-table).
@@ -25,16 +25,18 @@ helps you identify the area each row belongs to.
 
 ### Installation
 
-Use Python 3.11 or 3.12. Run this in a terminal such as PowerShell.
+Use Python 3.11 or 3.12. For the stable release run this in a terminal such as PowerShell.
 
 ```bash
 python -m pip install geo-ita
 ```
 
 The examples use pandas. For Polars support in the batch functions, install
-`python -m pip install "geo-ita[polars]"`. The examples were run with **0.3.0rc3**
-and the January 2026 ISTAT reference. Features marked **0.3.0rc3** require
-the candidate wheel or its sources. Local data updates may change the output.
+`python -m pip install "geo-ita[polars]"`. The examples were run with **0.4.0rc1**
+and the January 2026 ISTAT reference. Features marked **0.4.0rc1** require
+the candidate wheel or its sources. From the directory containing the downloaded
+wheel, run `python -m pip install ./geo_ita-0.4.0rc1-py3-none-any.whl`.
+Local data updates may change the output.
 
 ## Public data for Italy
 
@@ -78,9 +80,9 @@ print(len(get_df_comuni()), len(get_df_province()), len(get_df_regioni()))
 7896 110 20
 ```
 
-### Select one province
+### Find the largest municipalities
 
-Filter on `sigla`, the province abbreviation. The example uses PO for Prato.
+Rank municipalities by resident population. The column `sigla` identifies the province.
 The last two columns contain residents and area in km². The full table also
 includes `geometry`, which you can use later to draw a map.
 
@@ -88,20 +90,17 @@ includes `geometry`, which you can use later to draw a map.
 from geo_ita.data import get_df_comuni
 
 towns = get_df_comuni()
-local = towns.loc[towns["sigla"] == "PO"]
-cols = ["codice_comune", "denominazione_comune", "popolazione", "superficie_km2"]
-print(local[cols].sort_values("codice_comune").round(1).to_string(index=False))
+cols = ["codice_comune", "denominazione_comune", "sigla", "popolazione", "superficie_km2"]
+print(towns.nlargest(5, "popolazione")[cols].round(1).to_string(index=False))
 ```
 
 ```text
- codice_comune denominazione_comune  popolazione  superficie_km2
-        100001           Cantagallo       3091.0            95.6
-        100002           Carmignano      14456.0            38.4
-        100003           Montemurlo      19115.0            30.7
-        100004      Poggio a Caiano       9870.0             6.0
-        100005                Prato     196861.0            97.6
-        100006               Vaiano       9961.0            34.0
-        100007               Vernio       6208.0            63.4
+ codice_comune denominazione_comune sigla  popolazione  superficie_km2
+         58091                 Roma    RM    2749047.0          1288.2
+         15146               Milano    MI    1361193.0           181.8
+         63049               Napoli    NA     906298.0           119.2
+          1272               Torino    TO     853762.0           130.0
+         82053              Palermo    PA     627970.0           160.7
 ```
 
 Use `get_df_province()` or `get_df_regioni()` for totals at those levels.
@@ -119,14 +118,15 @@ that you can analyse, export or pass to a plotting function.
 | Match a municipality by name or code | `enrich` | Adds administrative names, codes, population and area to each input row |
 | Review historical names, localities and approximate matches in stages | `AddGeographicalInfo` | Candidate matches and diagnostics |
 | Assign coordinates to an administrative area | `get_city_from_coordinates` | Municipality, province and region from the boundary containing a point |
+| Compare two point tables | `nearest`, `within_distance`, `aggregate_nearby` | Ranked matches, radius searches and summaries |
 | Find clusters of points in one table | `aggregate_point_by_distance` | A group identifier for each usable point |
 | Estimate residents around each point | `get_population_nearby` | Population inside the selected radius using the optional grid |
 | Check agreement between fields | `check_quality` or `GeoDataQuality` | Flags and proposed corrections, with the original input available for review |
 
 ### Attach geographic information
 
-A retailer receives monthly order counts by customer municipality from several
-shops. Two reports cover Prato. The numbers are illustrative. The geographic
+A logistics operator records monthly dispatches at eight Italian hubs. Each
+row describes a hub and its outbound volume. The counts are fictional. The geographic
 attributes come from the registry in section 1.
 
 ```python
@@ -134,71 +134,70 @@ import pandas as pd
 from geo_ita.batch import enrich
 
 reports = pd.DataFrame({
-    "town": ["Prato", "Prato", "Montemurlo", "Carmignano", "Vaiano", "Vernio"],
-    "province": ["PO"] * 6,
-    "orders": [720, 480, 250, 130, 180, 0],
+    "hub": ["Torino", "Milano", "Verona", "Bologna", "Roma", "Napoli", "Bari", "Palermo"],
+    "province": ["TO", "MI", "VR", "BO", "RM", "NA", "BA", "PA"],
+    "deliveries": [4800, 6800, 3700, 5800, 7200, 3500, 2800, 2100],
 })
-data = enrich(reports, comune="town", provincia="province", diagnostics=True)
-cols = ["town", "orders", "codice_comune", "denominazione_regione", "match_status"]
+data = enrich(reports, comune="hub", provincia="province", diagnostics=True)
+cols = ["hub", "deliveries", "codice_comune", "denominazione_regione", "match_status"]
 print(data[cols].to_string(index=False))
 ```
 
 ```text
-      town  orders  codice_comune denominazione_regione match_status
-     Prato     720         100005               Toscana      matched
-     Prato     480         100005               Toscana      matched
-Montemurlo     250         100003               Toscana      matched
-Carmignano     130         100002               Toscana      matched
-    Vaiano     180         100006               Toscana      matched
-    Vernio       0         100007               Toscana      matched
+    hub  deliveries  codice_comune denominazione_regione match_status
+ Torino        4800           1272              Piemonte      matched
+ Milano        6800          15146             Lombardia      matched
+ Verona        3700          23091                Veneto      matched
+Bologna        5800          37006        Emilia-Romagna      matched
+   Roma        7200          58091                 Lazio      matched
+ Napoli        3500          63049              Campania      matched
+   Bari        2800          72006                Puglia      matched
+Palermo        2100          82053               Sicilia      matched
 ```
 
-The values `"town"` and `"province"` are the column names in the input.
-Replace the sample table with `reports = pd.read_csv("orders.csv")` and use
+The values `"hub"` and `"province"` are the column names in the input.
+Replace the sample table with `reports = pd.read_csv("dispatches.csv")` and use
 your own column names. Province is optional and helps distinguish namesakes.
 The batch functions accept pandas and Polars and preserve row order and duplicates.
 
-The two reports for Prato have the same municipality identifier. You can
-join them to another system using that identifier. To inspect unsuccessful
+Use the ISTAT identifier to join records from different systems. To inspect unsuccessful
 matches, filter on `data["codice_comune"].isna()` before grouping.
 
 ### Compare territories
 
-Continue with `data` from the previous block. Sum the orders for each municipality,
-then attach those totals to the full list of municipalities in the province.
-This uses each town's population once, even if several shops reported orders there.
+Continue with `data` from the previous block. Sum dispatches by the region of origin,
+then join to the full regional registry. This uses the population of each region
+once, including when several hubs operate in the same region.
 
 ```python
-from geo_ita.data import get_df_comuni
+from geo_ita.data import get_df_regioni
 
-totals = data.groupby("codice_comune", as_index=False)["orders"].sum()
-towns = get_df_comuni()
-province = towns.loc[towns["sigla"] == "PO"]
-areas = province.merge(totals, on="codice_comune", how="left")
-areas["rate"] = 1000 * areas["orders"] / areas["popolazione"]
+totals = data.groupby("codice_regione", as_index=False)["deliveries"].sum()
+areas = get_df_regioni().merge(totals, on="codice_regione", how="left")
+areas["rate"] = 100000 * areas["deliveries"] / areas["popolazione"]
 
-ranking = areas.sort_values("rate", ascending=False)
-print(ranking[["denominazione_comune", "orders", "rate"]].round(1).to_string(index=False))
+ranking = areas.dropna(subset=["deliveries"]).sort_values("rate", ascending=False)
+cols = ["denominazione_regione", "deliveries", "rate"]
+print(ranking[cols].round(1).to_string(index=False))
 ```
 
 ```text
-denominazione_comune  orders  rate
-              Vaiano   180.0  18.1
-          Montemurlo   250.0  13.1
-          Carmignano   130.0   9.0
-               Prato  1200.0   6.1
-              Vernio     0.0   0.0
-          Cantagallo     NaN   NaN
-     Poggio a Caiano     NaN   NaN
+denominazione_regione  deliveries  rate
+       Emilia-Romagna      5800.0 129.8
+                Lazio      7200.0 126.1
+             Piemonte      4800.0 112.9
+               Veneto      3700.0  76.2
+               Puglia      2800.0  72.5
+            Lombardia      6800.0  67.6
+             Campania      3500.0  62.8
+              Sicilia      2100.0  44.0
 ```
 
-Prato has the most orders. Vaiano leads in orders per 1,000 residents.
-The two measures answer different questions about delivery volume and demand
-relative to population. A repeat buyer can place several orders, so the rate
-does not measure the percentage of residents who bought something.
-
-Vernio reported zero orders. Cantagallo and Poggio a Caiano submitted no report.
-The left join preserves that distinction. Section 3 maps both columns.
+Lazio has the largest dispatch volume. Emilia-Romagna leads in dispatches per
+100,000 residents. This ratio describes the intensity of operations relative
+to region size. A hub can ship to other regions, so the ratio cannot measure
+local customer demand. Regions without a report stay in `areas` with missing
+values. The ranking lists only the reporting regions.
 
 ### Locate and group points
 
@@ -212,8 +211,8 @@ from geo_ita.data_enrichment import get_city_from_coordinates, aggregate_point_b
 
 sites = pd.DataFrame({
     "site": ["A", "B", "C", "D"],
-    "lon": [11.0970, 11.0975, 11.037, 11.124],
-    "lat": [43.8810, 43.8811, 43.926, 43.966],
+    "lon": [9.1900, 9.1905, 12.4964, 14.2681],
+    "lat": [45.4642, 45.4643, 41.9028, 40.8518],
 })
 located = get_city_from_coordinates(sites, longitude_column="lon", latitude_column="lat")
 groups = aggregate_point_by_distance(located, 100, longitude_column="lon", latitude_column="lat")
@@ -222,10 +221,10 @@ print(groups[["site", "denominazione_comune", "aggregation_code"]].to_string(ind
 
 ```text
 site denominazione_comune  aggregation_code
-   A                Prato                 0
-   B                Prato                 0
-   C           Montemurlo                 1
-   D               Vaiano                 2
+   A               Milano                 0
+   B               Milano                 0
+   C                 Roma                 1
+   D               Napoli                 2
 ```
 
 A and B share a group. C and D are separate. A chain of neighbouring points
@@ -236,6 +235,88 @@ For a population estimate around each site, `get_population_nearby` uses a
 radius in metres and the HDX grid. Overlapping circles can count the same
 residents twice if you add the results. See [distance calculations](docs/distance-benchmark.md).
 
+### Compare two point tables
+
+**0.4.0rc1** · Use `geo_ita.spatial` to link different datasets. This example
+uses two fictional depots and four stops in the Milan area. Both tables have
+longitude and latitude in degrees. Distances are WGS84 geodesics in metres.
+
+Build an index once, then find the closest depot within 2 km of each stop.
+
+```python
+import pandas as pd
+from geo_ita.spatial import SpatialIndex, nearest
+
+depots = pd.DataFrame({
+    "depot": ["North", "South"],
+    "lon": [9.190, 9.190], "lat": [45.480, 45.450],
+})
+stops = pd.DataFrame({
+    "stop": ["A", "B", "C", "D"],
+    "lon": [9.190, 9.191, 9.190, 9.190],
+    "lat": [45.479, 45.466, 45.451, 45.510],
+    "parcels": [6, 12, 4, 3],
+})
+index = SpatialIndex(depots)
+links = nearest(stops, index, max_distance=2000)
+links["stop"] = links["source_row"].map(stops["stop"])
+links["depot"] = links["target_row"].map(depots["depot"])
+print(links[["stop", "depot", "distance_m", "status"]].round(1).to_string(index=False))
+```
+
+```text
+stop depot  distance_m   status
+   A North       111.1  matched
+   B North      1557.9  matched
+   C South       111.1  matched
+   D   NaN         NaN no_match
+```
+
+Stop D has no depot within 2 km. It remains in the output.
+`source_row` and `target_row` are zero-based row positions in the original
+tables. Here they map directly to the default pandas indexes.
+Use `k=3` for up to three nearest targets, or omit `max_distance` for an
+unrestricted search.
+
+Which depots can serve stop B within the same distance?
+
+```python
+from geo_ita.spatial import within_distance, aggregate_nearby
+
+pairs = within_distance(stops, index, radius=2000)
+print(pairs.loc[pairs["source_row"] == 1].round(1).to_string(index=False))
+```
+
+```text
+ source_row  target_row  distance_m  rank  status
+          1           0      1557.9     1 matched
+          1           1      1780.0     2 matched
+```
+
+Both depots are within range. Reverse the inputs to count stops and parcels
+around each depot. Each radius includes all closer stops.
+
+```python
+summary = aggregate_nearby(
+    depots, stops, radius=[500, 2000], aggregation={"parcels": "sum"}
+)
+print(summary.to_string(index=False))
+```
+
+```text
+ source_row  radius_m  match_count  status  parcels_sum
+          0     500.0            1 matched          6.0
+          0    2000.0            2 matched         18.0
+          1     500.0            1 matched          4.0
+          1    2000.0            2 matched         16.0
+```
+
+The two 2 km totals include stop B twice. The sum of both depots' parcel
+counts is 34, while the three distinct stops within reach account for 22.
+Use `bands=True` to separate distance bands within each depot. This does
+not remove overlaps between depots. See the [proximity reference](docs/spatial.md)
+for custom coordinate columns, Polars, units and missing coordinates.
+
 ### Check consistency
 
 A postal code can support a spelling correction or reveal a conflict. The
@@ -245,8 +326,8 @@ first row below is already valid. The other two contain the same typo.
 import pandas as pd
 from geo_ita.batch import check_quality
 
-addresses = pd.DataFrame({"town": ["Prato", "Pratoo", "Pratoo"],
-                          "zip": ["59100", "59100", "20121"]})
+addresses = pd.DataFrame({"town": ["Lecce", "Leccee", "Leccee"],
+                          "zip": ["73100", "73100", "20121"]})
 audit = check_quality(addresses, comune="town", cap="zip")
 cols = ["town", "zip", "cap_status", "check", "solved"]
 print(audit[cols].to_string(index=False))
@@ -254,16 +335,16 @@ print(audit[cols].to_string(index=False))
 
 ```text
   town   zip cap_status  check  solved
- Prato 59100 compatible  False   False
-Pratoo 59100 compatible   True    True
-Pratoo 20121   conflict   True   False
+ Lecce 73100 compatible  False   False
+Leccee 73100 compatible   True    True
+Leccee 20121   conflict   True   False
 ```
 
 Read `check` first. The first row needs no correction. The second has a
-proposal for Prato. The third stays open because 20121 conflicts with Prato.
+proposal for Lecce. The third stays open because 20121 conflicts with Lecce.
 Read postal codes as strings to preserve leading zeros.
 
-In **0.3.0rc3**, configured coordinates are required on every row. An unknown
+In **0.4.0rc1**, configured coordinates are required on every row. An unknown
 postal reference by itself does not establish an error. For detailed rules see
 [joint checks](docs/joint-quality.md), [historical codes](docs/administrative-history.md)
 and [postal checks](docs/postal-batch.md).
@@ -280,7 +361,7 @@ how to display them. The plotting functions use pandas tables.
 | An indicator across administrative areas | A name or ISTAT code plus a value | `plot_choropleth_map_comunale`, `plot_choropleth_map_provinciale`, `plot_choropleth_map_regionale` |
 | Two or more indicators on a browser map | An area identifier and several columns | The same three functions with the `_interactive` suffix |
 | Individual locations | Coordinate columns or point geometry | `plot_point_map`, `plot_point_map_interactive` |
-| A numeric column on existing boundaries, with control over layout | A table with polygon geometry | `plot_map` (**0.3.0rc3**) |
+| A numeric column on existing boundaries, with control over layout | A table with polygon geometry | `plot_map` (**0.4.0rc1**) |
 
 ### Map an existing table
 
@@ -343,7 +424,7 @@ though it has the fewest orders. Lazio has the most orders and a 2% return rate.
 
 ### Compare measures side by side
 
-**0.3.0rc3** · Reuse `areas` from [Compare territories](#compare-territories).
+**0.4.0rc1** · Reuse `areas` from [Compare territories](#compare-territories).
 The plots share boundaries. Each legend has a different unit and scale.
 For the same measure across two periods, use a common scale instead.
 
@@ -352,15 +433,15 @@ import matplotlib.pyplot as plt
 from geo_ita.plot import plot_map
 
 fig, axes = plt.subplots(1, 2, figsize=(10, 6), layout="constrained")
-plot_map(areas, "orders", ax=axes[0], title="Order volume",
-         legend_label="Orders", show_plot=False)
-plot_map(areas, "rate", ax=axes[1], title="Order frequency",
-         legend_label="Orders per 1,000 residents", cmap="YlGn", show_plot=False)
-fig.savefig("orders.png", dpi=150)
+plot_map(areas, "deliveries", ax=axes[0], title="Deliveries",
+         legend_label="Deliveries", show_plot=False)
+plot_map(areas, "rate", ax=axes[1], title="Deliveries per capita",
+         legend_label="Deliveries per 100,000 residents", cmap="YlGn", show_plot=False)
+fig.savefig("deliveries.png", dpi=150)
 plt.show()
 ```
 
-<img src="docs/assets/guide-orders.png" width="820" alt="Municipal order totals and rates in the province of Prato, with missing reports in grey.">
+<img src="docs/assets/guide-orders.png" width="820" alt="Dispatch volumes and dispatches per 100,000 residents by region in Italy.">
 
 The grey areas have no report. A recorded zero stays on the colour scale.
 The older choropleth functions fill absent numeric values with zero by default.
@@ -369,17 +450,17 @@ Use a full boundary table and `plot_map` when zero and missing have different me
 ### Plot individual locations
 
 Reuse `sites` from [Locate and group points](#locate-and-group-points).
-The filter limits the map to the province of Prato.
+Here the locations span Milan, Rome and Naples.
 
 ```python
 from geo_ita.plot import plot_point_map
 
 plot_point_map(sites, longitude_column="lon", latitude_column="lat",
-               filter_provincia="Prato", marker_size=45, color="teal",
+               marker_size=45, color="teal",
                title="Service sites", save_path="facilities.png", dpi=150)
 ```
 
-<img src="docs/assets/guide-facilities.png" width="230" alt="Service sites in Prato, Montemurlo and Vaiano.">
+<img src="docs/assets/guide-facilities.png" width="390" alt="Service sites across Italy.">
 
 The four sites appear as three visible positions at this scale. Sites A and B
 are close enough for their markers to overlap. For inspection at street scale,

@@ -16,7 +16,7 @@ Install with Python 3.11 or 3.12. After publication, use
 import pandas as pd
 from geo_ita.batch import check_quality
 
-customers = pd.DataFrame({"city": ["Pratoo", "Roma"], "zip": ["20121", "00184"]})
+customers = pd.DataFrame({"city": ["Leccee", "Roma"], "zip": ["20121", "00184"]})
 result = check_quality(customers, comune="city", cap="zip")
 print(result.loc[result["check"], ["city", "zip", "cap_status", "cap_rejected_proposal"]])
 ```

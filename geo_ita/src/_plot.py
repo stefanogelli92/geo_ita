@@ -227,26 +227,19 @@ def _create_choropleth_map(
     col_list = list(color_columns.keys())
     col_list.append(geo_column)
 
-    df = shape.merge(df[col_list], how="left", on=geo_column, suffixes=["_new", ""])
-
-    for col in color_columns.keys():
-        if is_numeric_dtype(df[col]):
-            df[col] = df[col].fillna(fillna)
-        else:
-            df[col] = df[col].fillna("NaN")
-
-    if df.groupby(geo_column).size().max() > 1:
+    # Aggregate observations first so geometry and parent boundaries survive.
+    df = df[col_list]
+    if df[geo_column].duplicated().any():
         if aggregate_function is None:
-            raise Exception("The plot has multiple values for the same geographical level. Elaborate the data "
-                            "accordingly or pass an aggregate function to the plot.")
-        else:
-            aggregate_function = aggregate_function if isinstance(aggregate_function, list) \
-                else [aggregate_function for _ in range(len(color_columns))]
-            df = (
-                df.groupby(geo_column)
-                .agg({k: v for k, v in zip(color_columns.keys(), aggregate_function)})
-                .reset_index()
-            )
+            raise ValueError("Multiple observations per area. Set aggregate_function or group first.")
+        functions = aggregate_function if isinstance(aggregate_function, list) else [aggregate_function] * len(color_columns)
+        if len(functions) != len(color_columns):
+            raise ValueError("Provide one aggregation per colour column.")
+        df = df.groupby(geo_column, as_index=False).agg(dict(zip(color_columns, functions)))
+
+    df = shape.merge(df, how="left", on=geo_column, suffixes=["_new", ""])
+    for col in color_columns:
+        df[col] = df[col].fillna(fillna if is_numeric_dtype(df[col]) else "NaN")
 
     df = gpd.GeoDataFrame(df, geometry="geometry")
 
@@ -1171,3 +1164,40 @@ def _plot_density(df, ax, color_tag, color, bw_method, log_scale, shape):
         clip=shape[["geometry"]],
         ax=ax,
     )
+
+
+def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
+             save_path=None, show_plot=True, ax=None):
+    """Draw a numeric column from a registry or another polygon frame, offline.
+
+    Returns the Matplotlib axes. Missing observations use grey, independently
+    of the numeric scale. Provide one row per area and a geometry column.
+    """
+    if "geometry" not in areas or column not in areas:
+        raise ValueError("Provide geometry and the requested numeric column.")
+    data = gpd.GeoDataFrame(areas, geometry="geometry")
+    if not is_numeric_dtype(data[column]):
+        raise TypeError("Choose a numeric column.")
+    data = data.loc[data.geometry.notna() & ~data.geometry.is_empty].copy()
+    if data.empty or not data.geom_type.isin(["Polygon", "MultiPolygon"]).all():
+        raise ValueError("Expected polygon areas with usable geometry.")
+    data[column] = data[column].astype(float).replace([np.inf, -np.inf], np.nan)
+    if data[column].isna().all():
+        raise ValueError("The selected areas contain no finite values.")
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7, 8), layout="constrained")
+    data.plot(column=column, ax=ax, cmap=cmap, linewidth=0.55, edgecolor="#748792",
+              missing_kwds={"color": "#d9dce1"}, legend=True,
+              legend_kwds={"orientation": "horizontal", "shrink": .78, "pad": .025,
+                           "label": legend_label or column.replace("_", " ").capitalize()})
+    ax.set_axis_off()
+    if title:
+        ax.set_title(title, fontsize=16, color="#183449", weight="bold", pad=12)
+    if data[column].isna().any():
+        ax.legend(handles=[Patch(facecolor="#d9dce1", label="No data")],
+                  loc="lower left", frameon=False)
+    if save_path is not None:
+        ax.figure.savefig(save_path, bbox_inches="tight", dpi=160)
+    if show_plot:
+        plt.show()
+    return ax

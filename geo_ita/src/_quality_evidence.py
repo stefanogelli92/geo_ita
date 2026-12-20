@@ -47,6 +47,14 @@ def reconcile(q):
         history = load_history(registry)
         original = _codes(source, df.index)
         resolved = original.map(history.resolve_code).astype("Int64")
+        if GeoLevel.COMUNE in q.detail_level and history.reused:
+            col, kind = q.detail_level[GeoLevel.COMUNE]
+            if kind == CodeLevel.DENOMINATION:
+                mask = resolved.isna() & original.isin(history.reused) & base.notna()
+                for i in df.index[mask]:
+                    target = history.resolve_named_reuse(original.at[i], df.at[i, col])
+                    if target is not None and target == base.at[i]:
+                        resolved.at[i] = target
         q._declared_codes = resolved
         evidence["declared"] = resolved
         df["istat_status"] = "current"
@@ -63,6 +71,12 @@ def reconcile(q):
     df["municipality_candidate"] = candidate
     df["municipality_status"] = support.map({0: "unresolved", 1: "single", 2: "consistent", 3: "consistent"})
     df.loc[conflict, "municipality_status"] = "conflict"
+    if GeoLevel.COORDINATES in q.detail_level:
+        # Keep both identifiers for review. A majority is not proof of a bad point.
+        df["point_municipality_code"] = point
+        df["coordinates_conflict"] = ((point.notna() & base.notna() & point.ne(base)) |
+            (point.notna() & resolved.notna() & point.ne(resolved) if code in fields else False)).fillna(False)
+        df["name_code_agree"] = (base.notna() & base.eq(resolved)).fillna(False) if code in fields else False
     if GeoLevel.COMUNE in q.detail_level:
         df.loc[conflict, city + "_check"] = True
         df.loc[conflict, city + "_correction"] = None
@@ -89,6 +103,20 @@ def reconcile(q):
             missing = df[column].map(is_missing) & expected.notna()
             if kind == CodeLevel.SIGLA:
                 expected = candidate.map(registry[cfg.TAG_SIGLA])
+                if code in fields and GeoLevel.COMUNE in q.detail_level:
+                    # An obsolete abbreviation can itself prevent name matching.
+                    name_col, name_kind = q.detail_level[GeoLevel.COMUNE]
+                    if name_kind == CodeLevel.DENOMINATION:
+                        exact = q._clean_denomination(df[name_col].astype("string")).astype("string").eq(
+                            q._clean_denomination(candidate.map(registry[city]).astype("string"))).fillna(False)
+                        abbr = df[column].astype("string").str.strip().str.upper()
+                        retired = (df.istat_status.eq("historical") & exact & ~conflict &
+                                   abbr.str.fullmatch("[A-Z]{2}", na=False) &
+                                   ~abbr.isin(registry[cfg.TAG_SIGLA].dropna()) & expected.notna())
+                        df.loc[retired, tag + "_check"] = True
+                        df.loc[retired, tag + "_correction"] = expected[retired]
+                        df.loc[retired, city + "_check"] = False
+                        df.loc[retired, city + "_correction"] = None
             elif kind == CodeLevel.CODE:
                 key = {city: code, province: cfg.TAG_CODICE_PROVINCIA, region: cfg.TAG_CODICE_REGIONE}[tag]
                 expected = _format(candidate.map(registry[key]), df[column], {city: 6, province: 3, region: 2}[tag])

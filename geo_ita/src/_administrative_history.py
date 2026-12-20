@@ -5,6 +5,7 @@ Current codes take precedence. No temporal attribution of an individual record
 is attempted when its reference date is unknown.
 """
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 import logging
 import re
@@ -64,6 +65,7 @@ class AdministrativeHistory:
         self.reused = set()
         self.name_records = []
         self.province_members = defaultdict(set)
+        self.named_successors = defaultdict(set)
         self.has_anpr = False
         self._cache = {}
         if registry is not None and {OLD_CODE, CURRENT_CODE}.issubset(registry.columns):
@@ -117,7 +119,7 @@ class AdministrativeHistory:
                 self.name_records.append((str(name), code, "ANPR"))
         # Join only consecutive periods of the same cadastral identity.
         # Do not infer identity based on municipal name or prefix.
-        ordered = a.sort_values(["DATAISTITUZIONE", "DATACESSAZIONE"])
+        ordered = a.sort_values(["CODCATASTALE", "DATAISTITUZIONE", "DATACESSAZIONE"])
         groups = ordered.groupby("CODCATASTALE")
         old_codes = groups["_code"].shift()
         previous_end = pd.to_datetime(groups["DATACESSAZIONE"].shift(), format="%Y-%m-%d", errors="coerce")
@@ -126,6 +128,30 @@ class AdministrativeHistory:
         changed = adjacent & old_codes.notna() & old_codes.ne(ordered["_code"])
         for old, new in zip(old_codes[changed], ordered.loc[changed, "_code"]):
             self.edges[int(old)].add(int(new))
+
+        # Follow dated ANPR records backwards within each cadastral identity.
+        # Only the uninterrupted suffix ending at a current code is usable.
+        later = None
+        for cadastral, start_date, end_date, ident, label in reversed(list(
+                ordered[["CODCATASTALE", "DATAISTITUZIONE", "DATACESSAZIONE",
+                         "_code", "DENOMINAZIONE_IT"]].itertuples(index=False, name=None))):
+            if later is None or later[0] != cadastral:
+                target = ident if ident in self.current else None
+            elif target is not None:
+                try:
+                    consecutive = (date.fromisoformat(later[1]) - date.fromisoformat(end_date)).days == 1
+                except (ValueError, TypeError):
+                    consecutive = False
+                if not consecutive or (ident in self.current and ident != target):
+                    target = None
+            if pd.notna(label) and str(label).strip() and ident in self.reused:
+                self.named_successors[ident, str(label).strip().casefold()].add(target)
+            later = (cadastral, start_date)
+
+    def resolve_named_reuse(self, value, name):
+        """Use only for an unresolved reused code and an exact ANPR name."""
+        targets = self.named_successors.get((normalize_code(value), str(name).strip().casefold()), ())
+        return next(iter(targets)) if len(targets) == 1 else None
 
     def _resolve(self, code, path):
         if code is None or code in path:

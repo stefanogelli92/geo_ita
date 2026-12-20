@@ -13,8 +13,8 @@ from geo_ita.batch import check_quality, enrich
 from geo_ita.postal import PostalIndex
 
 ref = PostalIndex()
-customers = pl.DataFrame({"id": [1, 2, 3], "city": ["Pratoo", "Pratoo", "Roma"],
-                          "zip": ["59100", "20121", "00184"]})
+customers = pl.DataFrame({"id": [1, 2, 3], "city": ["Leccee", "Leccee", "Roma"],
+                          "zip": ["73100", "20121", "00184"]})
 audit = check_quality(customers, comune="city", cap="zip", reference=ref)
 print(audit.filter(pl.col("check")).select(
     "id", "zip", "cap_status", "denominazione_comune_correction",

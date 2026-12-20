@@ -1,5 +1,11 @@
 # Public API reference
 
+## Cross-table proximity
+
+See [geo_ita.spatial](spatial.md) for nearest neighbours, radius joins,
+multi-radius summaries and reusable target indexes.
+
+
 Signatures reflect the local source snapshot. Data-dependent methods require prepared ISTAT data.
 
 ## `geo_ita.data`
@@ -75,6 +81,7 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 
 ## `geo_ita.plot`
 
+- `plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu", save_path=None, show_plot=True, ax=None)` returns a Matplotlib Axes. See [map examples](maps.md).
 - `plot_choropleth_map_regionale(df: pd.DataFrame, regione_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_provinciale(df: pd.DataFrame, provincia_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_comunale(df: pd.DataFrame, comune_column: str, color_column: str, **kwargs)`

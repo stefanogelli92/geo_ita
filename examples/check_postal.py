@@ -10,7 +10,7 @@ def main():
     parser.add_argument("archive", nargs="?")
     parser.add_argument("--polars", action="store_true")
     args = parser.parse_args()
-    rows = {"city": ["Pratoo", "Pratoo", "Roma"], "zip": ["59100", "20121", "00184"]}
+    rows = {"city": ["Leccee", "Leccee", "Roma"], "zip": ["73100", "20121", "00184"]}
     if args.polars:
         import polars as pl
         frame = pl.DataFrame(rows)

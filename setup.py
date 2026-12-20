@@ -8,6 +8,7 @@ readme = (ROOT / "README.md").read_text(encoding="utf-8")
 readme = readme.replace("](docs/", "](https://github.com/stefanogelli92/geo_ita/blob/dev/docs/")
 readme = readme.replace("](Test/", "](https://raw.githubusercontent.com/stefanogelli92/geo_ita/dev/Test/")
 readme = readme.replace("](LICENSE)", "](https://github.com/stefanogelli92/geo_ita/blob/dev/LICENSE)")
+readme = readme.replace('src="docs/assets/', 'src="https://raw.githubusercontent.com/stefanogelli92/geo_ita/dev/docs/assets/')
 requirements = [
     line.strip() for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     if line.strip() and not line.lstrip().startswith("#")
@@ -15,7 +16,7 @@ requirements = [
 
 setup(
     name="geo_ita",
-    version="0.3.0rc2",
+    version="0.4.0rc1",
     author="Stefano Gelli",
     license="MIT AND CC-BY-4.0",
     license_files=["LICENSE", "docs/DATA_SOURCES.txt"],

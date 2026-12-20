@@ -9,18 +9,18 @@ import pandas as pd
 from geo_ita.batch import check_quality
 
 sites = pd.DataFrame({
-    "city": ["Prato", "Milano", "Prato", "Pratoo"],
-    "istat": ["100005", "015146", "015146", "100005"],
-    "zip": ["20121", "59100", "20121", "20121"],
+    "city": ["Lecce", "Milano", "Lecce", "Leccee"],
+    "istat": ["075035", "015146", "015146", "075035"],
+    "zip": ["20121", "73100", "20121", "20121"],
 })
 audit = check_quality(sites, comune="city", codice_comune="istat", cap="zip")
 print(audit[["city", "municipality_candidate", "municipality_status",
              "cap_check", "cap_correction", "quality_status"]])
 ```
 
-With the bundled table, Prato has a single CAP and Milano has many. For
-the first row the name and ISTAT code agree on Prato and the proposal is
-59100. Milano retains a municipality candidate but the CAP needs review.
+With the bundled table, Lecce has a single CAP and Milano has many. For
+the first row the name and ISTAT code agree on Lecce and the proposal is
+73100. Milano retains a municipality candidate but the CAP needs review.
 The third row contains two different municipality identities. The fourth
 row has proposals for both the name and CAP. Original inputs stay intact.
 
@@ -91,7 +91,7 @@ sequence. No dedicated frazione field is needed.
 Use the [18 December 2026 CSV](https://www.dati.salute.gov.it/sites/default/files/opendata/FRM_FARMA_5_20261218.csv)
 and the [same registry and local OSM index](benchmark-pharmacies.md) for comparable
 results. Changing references or omitting the optional locality index can change results.
-From the repository root with 0.3.0rc2 sources, run
+From the repository root with 0.3.0rc3 sources, run
 
 ```powershell
 python -m examples.benchmark_pharmacies.quality "$HOME\Downloads\FRM_FARMA_5_20261218.csv" --out benchmark_output/quality
@@ -102,7 +102,7 @@ and with_cap.csv on this key. Only complete proposals are applied to a temporary
 copy. Read passed_recheck only for those rows. The original source stays intact.
 
 Of 5,182 flagged rows, 1,636 passed after proposals and 3,546 need review,
-including 202 with partial proposals. CAP contributed 842 flags and 754
+including 203 with partial proposals. CAP contributed 842 flags and 754
 proposed values. These counts overlap with other fields.
 
 The open rows break down into four exclusive groups, in the order below.
@@ -121,5 +121,25 @@ values remain completeness or format issues when the column is enabled.
 
 For municipality-level analysis, no_points.csv includes municipality, province
 abbreviation, region, ISTAT municipality code and CAP. Of 20,784 rows, 2,033
-were flagged, 1,856 passed after proposals and 177 need review. Removing
+were flagged, 1,931 passed after proposals and 102 need review. Removing
 coordinates also removes independent evidence of geographic conflicts.
+
+## Investigate a point that disagrees with a record
+
+When configured, missing coordinates keep a row open even when the name,
+code and CAP agree. Use `coordinates_check` for missing or unassigned points.
+Use `coordinates_conflict` to find points in a different municipality from
+an identified name or code. Inspect `point_municipality_code` and
+`name_code_agree` alongside the original fields. Agreement can include
+historical codes resolved with the help of the name. These are not always
+independent votes. The checker never replaces the location with a centroid.
+
+In the full run, 1,633 of the 1,654 conflicts have a matched name and code
+that agree with each other. Pharmacy 2 is one example. The other 21 require
+additional evidence. The overall count of open rows stays unchanged from rc2.
+
+In the run without coordinates, the 88 open Sardinian rows in rc2 fell to
+13. All 75 additional proposals passed a second consistency check. They
+include the historical code 092110 for Escalaplano and the retired province
+abbreviation SU for Guspini. This is a consistency check against the same
+snapshot. It cannot independently verify a store's location.

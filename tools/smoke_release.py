@@ -29,15 +29,20 @@ def main():
             assert len(frame) == report[level]
             assert frame.popolazione.sum() == report["population"]
             assert frame.geometry.notna().all()
-        matcher = AddGeographicalInfo(pd.DataFrame({"city": ["Prato", "Milano"]}))
+        matcher = AddGeographicalInfo(pd.DataFrame({"city": ["Lecce", "Milano"]}))
         matcher.set_comuni_tag("city")
         matcher.run_simple_match()
-        assert matcher.get_result().codice_comune.astype(int).tolist() == [100005, 15146]
+        assert matcher.get_result().codice_comune.astype(int).tolist() == [75035, 15146]
         from geo_ita.batch import check_quality
-        checked = check_quality(pd.DataFrame({"city": ["Pratoo", "Pratoo", "Roma"],
-                                              "zip": ["59100", "20121", "00184"]}), comune="city", cap="zip")
+        checked = check_quality(pd.DataFrame({"city": ["Leccee", "Leccee", "Roma"],
+                                              "zip": ["73100", "20121", "00184"]}), comune="city", cap="zip")
         assert checked.cap_status.tolist() == ["compatible", "conflict", "compatible"]
         assert checked.cap_veto.tolist() == [False, True, False]
+        from geo_ita.spatial import SpatialIndex, nearest, aggregate_nearby
+        points = pd.DataFrame({"lon": [12.49, 9.19], "lat": [41.90, 45.46]})
+        index = SpatialIndex(points)
+        assert nearest(points, index).target_row.tolist() == [0, 1]
+        assert aggregate_nearby(points, index, radius=100).match_count.tolist() == [1, 1]
         print(version("geo-ita"), report)
 
 

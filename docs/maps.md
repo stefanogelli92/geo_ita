@@ -20,18 +20,18 @@ Choose a filter level supported by the selected boundaries.
 ## Prepare the indicator
 
 - Use an ISTAT code when names may be ambiguous. Check unmatched rows first.
-- Aggregate multiple rows per area. In 0.3.0rc3 the choropleth functions
+- Aggregate multiple rows per area. In 0.4.0rc1 the choropleth functions
   preserve geometry with `aggregate_function="sum"`. For ratios, sum
   the numerator and denominator separately before dividing.
 - Choose how missing reports should appear. Traditional choropleths use
-  zero for absent numeric values by default. In 0.3.0rc3, join the data to
+  zero for absent numeric values by default. In 0.4.0rc1, join the data to
   your boundary table and use `plot_map` to show missing areas in grey.
 - For comparable static choropleths, set the same `min_value`, `max_value`
   and `color_scale`. Separate scales can obscure differences between years.
 
 ## Draw on existing boundaries
 
-`plot_map` in 0.3.0rc3 expects polygons and a numeric column. It returns
+`plot_map` in 0.4.0rc1 expects polygons and a numeric column. It returns
 Matplotlib axes and accepts `ax` for a custom layout, `cmap` for the palette
 and `legend_label` for units. It sets the scale from each table independently.
 Use `save_path` for a PNG or SVG and `show_plot=False` for batch exports.

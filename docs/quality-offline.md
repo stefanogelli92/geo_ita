@@ -6,8 +6,8 @@
 import pandas as pd
 from geo_ita.data_enrichment import GeoDataQuality, AddGeographicalInfo
 
-df = pd.DataFrame({"id": [1, 2, 3], "city": ["Prato", "Milano", "Milano"],
-                   "province": ["PO", "RM", "RM"]})
+df = pd.DataFrame({"id": [1, 2, 3], "city": ["Lecce", "Milano", "Milano"],
+                   "province": ["LE", "RM", "RM"]})
 q = GeoDataQuality(df)
 q.set_unique_key_column("id")  # optional, must be unique
 q.set_comuni_tag("city")

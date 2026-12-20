@@ -105,3 +105,16 @@ not an independent accuracy estimate or a test of arbitrary dirty customer data.
 ```bash
 python -m pytest -q Test/unit/test_administrative_history.py Test/integration/test_administrative_history_real.py
 ```
+
+## When both a name and a code are supplied
+
+The 0.3.0rc3 joint quality check can disambiguate a reused identifier if the
+exact historical name matches ANPR, the cadastral identity continues through
+adjacent dated records to one current code, and the municipality match agrees.
+The lookup by code alone still abstains on ambiguous reuse. For example,
+092110 occurs for San Vero Milis and Escalaplano in different periods.
+The pair Escalaplano and 092110 supports 118015 in the 2026 registry.
+
+An abbreviation absent from the active registry can be replaced when a
+historical code resolves uniquely and the supplied name matches the current
+municipality after normalization. A conflicting point blocks that proposal.
