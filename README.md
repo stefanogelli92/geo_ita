@@ -16,7 +16,7 @@ same table from one step to the next.
 | Section | What it provides | Python modules |
 |---|---|---|
 | [1. Public data for Italy](#public-data-for-italy) | Administrative codes, names, boundaries, area, population, postal codes and historical references | `geo_ita.data`, `geo_ita.postal` |
-| [2. Geographic enrichment and analysis](#geographic-enrichment-and-analysis) | Match places, add geographic attributes, work with coordinates, group nearby points and check records | `geo_ita.batch`, `geo_ita.data_enrichment`, `geo_ita.spatial` |
+| [2. Geographic enrichment and analysis](#geographic-enrichment-and-analysis) | Match places, add geographic attributes, work with coordinates, measure network coverage, group points and check records | `geo_ita.batch`, `geo_ita.data_enrichment`, `geo_ita.spatial` |
 | [3. Maps and visualisation](#maps-and-visualisation) | Static and interactive maps of your own measures by area or point | `geo_ita.plot` |
 
 If you already have a measure by region, go straight to [mapping a table](#map-an-existing-table).
@@ -31,11 +31,11 @@ Use Python 3.11 or 3.12. For the stable release run this in a terminal such as P
 python -m pip install geo-ita
 ```
 
-The examples use pandas. For Polars support in the batch functions, install
-`python -m pip install "geo-ita[polars]"`. The examples were run with **0.4.0rc1**
-and the January 2026 ISTAT reference. Features marked **0.4.0rc1** require
+The examples use pandas. The optional population example also needs a local HDX file. For Polars support in the batch functions, install
+`python -m pip install "geo-ita[polars]"`. The examples were run with **0.4.0rc2**
+and the January 2026 ISTAT reference. Features marked **0.4.0rc2** require
 the candidate wheel or its sources. From the directory containing the downloaded
-wheel, run `python -m pip install ./geo_ita-0.4.0rc1-py3-none-any.whl`.
+wheel, run `python -m pip install ./geo_ita-0.4.0rc2-py3-none-any.whl`.
 Local data updates may change the output.
 
 ## Public data for Italy
@@ -120,6 +120,7 @@ that you can analyse, export or pass to a plotting function.
 | Assign coordinates to an administrative area | `get_city_from_coordinates` | Municipality, province and region from the boundary containing a point |
 | Compare two point tables | `nearest`, `within_distance`, `aggregate_nearby` | Ranked matches, radius searches and summaries |
 | Find clusters of points in one table | `aggregate_point_by_distance` | A group identifier for each usable point |
+| Measure coverage without double counting | `coverage` | Area, residents or weighted target records within reach of at least one facility |
 | Estimate residents around each point | `get_population_nearby` | Population inside the selected radius using the optional grid |
 | Check agreement between fields | `check_quality` or `GeoDataQuality` | Flags and proposed corrections, with the original input available for review |
 
@@ -237,7 +238,7 @@ residents twice if you add the results. See [distance calculations](docs/distanc
 
 ### Compare two point tables
 
-**0.4.0rc1** · Use `geo_ita.spatial` to link different datasets. This example
+**0.4.0rc2** · Use `geo_ita.spatial` to link different datasets. This example
 uses two fictional depots and four stops in the Milan area. Both tables have
 longitude and latitude in degrees. Distances are WGS84 geodesics in metres.
 
@@ -317,6 +318,102 @@ Use `bands=True` to separate distance bands within each depot. This does
 not remove overlaps between depots. See the [proximity reference](docs/spatial.md)
 for custom coordinate columns, Polars, units and missing coordinates.
 
+### Measure network coverage
+
+**0.4.0rc2** · A proximity search reports the reach of each site.
+`coverage` also measures the union across the network. A target served
+by several sites contributes once. Choose a denominator that fits the question.
+
+| Question | Mode | Denominator |
+|---|---|---|
+| What share of customers or shipments is in reach? | `targets` | Target rows or a column of weights |
+| What share of the territory is in reach? | `area` | Area within the selected boundaries |
+| What share of residents is in reach? | `population` | Population of grid cells in those boundaries |
+
+#### Count distinct stops and parcels
+
+Use the depots and stops from [the proximity example](#compare-two-point-tables).
+A row is one stop. A parcel count gives the weight of that stop.
+
+```python
+from geo_ita.spatial import coverage
+
+result = coverage(depots, stops, radius=2000, weights="parcels")
+print(result.by_target[["target_row", "weight", "source_count", "status"]].to_string(index=False))
+print(f"Stops served: {result.summary['count_pct']:.1f}%")
+print(f"Parcels served: {result.summary['coverage_pct']:.1f}%")
+```
+
+```text
+ target_row  weight  source_count    status
+          0     6.0             1   covered
+          1    12.0             2   covered
+          2     4.0             1   covered
+          3     3.0             0 uncovered
+Stops served: 75.0%
+Parcels served: 88.0%
+```
+
+Three of four stops are covered. They account for 22 of 25 parcels.
+The 12 parcels at stop B contribute once even though two depots can serve it.
+`result.by_source` also reports each site's exclusive contribution.
+
+#### Compare area and population
+
+Consider three fictional service sites in Bologna. Their service radii vary
+from 2 to 3 km. The following example clips the network to the municipal
+boundary. All distances are geographic and do not account for travel times.
+
+```python
+import pandas as pd
+from geo_ita.spatial import coverage, SpatialIndex
+
+sites_bo = pd.DataFrame({
+    "lon": [11.317, 11.374, 11.351],
+    "lat": [44.502, 44.491, 44.473],
+    "range_m": [3000, 2500, 2000],
+})
+network = SpatialIndex(sites_bo)
+area = coverage(network, mode="area", territory="Bologna", level="comune",
+                radius="range_m", return_geometry=True)
+print(area.geometries[["zone", "area_km2"]].round(2).to_string(index=False))
+print(f"Area served: {area.summary['coverage_pct']:.1f}%")
+```
+
+```text
+     zone  area_km2
+exclusive     46.10
+  overlap      6.77
+uncovered     87.98
+Area served: 37.5%
+```
+
+An exclusive area lies within reach of exactly one site. Overlap includes
+areas served by two or more sites. Together they cover 52.87 km².
+
+For the optional population step, save the [HDX Italy 2020 ZIP](https://data.humdata.org/dataset/0eb77b21-06be-42c8-9245-2edaff79952f/resource/1e96f272-7d86-4108-b4ca-5a951a8b11a0/download/ita_general_2020_csv.zip)
+as `hdx.zip` in your working directory. Reuse the same sites and boundary.
+
+```python
+people = coverage(network, mode="population", territory="Bologna",
+                  level="comune", radius="range_m", grid="hdx.zip")
+print(f"Residents within reach: {people.summary['covered']:,.0f}")
+print(f"Residents in the grid: {people.summary['total']:,.0f}")
+print(f"Population served: {people.summary['coverage_pct']:.1f}%")
+```
+
+```text
+Residents within reach: 292,378
+Residents in the grid: 361,475
+Population served: 80.9%
+```
+
+The simulated network reaches **37.5% of the municipal area** and
+**80.9% of the estimated residents**. The sites are concentrated where
+more people live. Both figures use the 2026 boundary. The population
+estimate uses the 2020 grid, separate from the ISTAT registry total.
+See [coverage methods and limitations](docs/coverage.md).
+
 ### Check consistency
 
 A postal code can support a spelling correction or reveal a conflict. The
@@ -344,7 +441,7 @@ Read `check` first. The first row needs no correction. The second has a
 proposal for Lecce. The third stays open because 20121 conflicts with Lecce.
 Read postal codes as strings to preserve leading zeros.
 
-In **0.4.0rc1**, configured coordinates are required on every row. An unknown
+In **0.4.0rc2**, configured coordinates are required on every row. An unknown
 postal reference by itself does not establish an error. For detailed rules see
 [joint checks](docs/joint-quality.md), [historical codes](docs/administrative-history.md)
 and [postal checks](docs/postal-batch.md).
@@ -361,7 +458,7 @@ how to display them. The plotting functions use pandas tables.
 | An indicator across administrative areas | A name or ISTAT code plus a value | `plot_choropleth_map_comunale`, `plot_choropleth_map_provinciale`, `plot_choropleth_map_regionale` |
 | Two or more indicators on a browser map | An area identifier and several columns | The same three functions with the `_interactive` suffix |
 | Individual locations | Coordinate columns or point geometry | `plot_point_map`, `plot_point_map_interactive` |
-| A numeric column on existing boundaries, with control over layout | A table with polygon geometry | `plot_map` (**0.4.0rc1**) |
+| A numeric column on existing boundaries, with control over layout | A table with polygon geometry | `plot_map` (**0.4.0rc2**) |
 
 ### Map an existing table
 
@@ -424,7 +521,7 @@ though it has the fewest orders. Lazio has the most orders and a 2% return rate.
 
 ### Compare measures side by side
 
-**0.4.0rc1** · Reuse `areas` from [Compare territories](#compare-territories).
+**0.4.0rc2** · Reuse `areas` from [Compare territories](#compare-territories).
 The plots share boundaries. Each legend has a different unit and scale.
 For the same measure across two periods, use a common scale instead.
 
@@ -446,6 +543,31 @@ plt.show()
 The grey areas have no report. A recorded zero stays on the colour scale.
 The older choropleth functions fill absent numeric values with zero by default.
 Use a full boundary table and `plot_map` when zero and missing have different meanings.
+
+### Show coverage and overlap
+
+Use the geometry returned by the [area calculation](#compare-area-and-population).
+This map needs no population file. The orange markers are the three sites.
+
+```python
+import matplotlib.pyplot as plt
+import geopandas as gpd
+from matplotlib.patches import Patch
+
+zones = area.geometries
+colors = {"uncovered": "#e0e6ea", "exclusive": "#42b6a6", "overlap": "#143d63"}
+ax = zones.plot(color=zones["zone"].map(colors), figsize=(8, 6))
+points = gpd.GeoSeries(gpd.points_from_xy(sites_bo.lon, sites_bo.lat), crs=4326)
+points.to_crs(zones.crs).plot(ax=ax, color="#f79736", edgecolor="white", markersize=70)
+ax.legend(handles=[Patch(color=c, label=z.title()) for z, c in colors.items()],
+          loc="lower left", frameon=False)
+ax.set_title("Bologna | Service coverage by number of sites")
+ax.set_axis_off()
+plt.savefig("coverage.png", dpi=150, bbox_inches="tight")
+plt.show()
+```
+
+<img src="docs/assets/guide-coverage.png" width="640" alt="Bologna municipality with three service areas, overlap and uncovered land.">
 
 ### Plot individual locations
 

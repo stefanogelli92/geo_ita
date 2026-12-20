@@ -82,3 +82,17 @@ class SpatialIndex:
                     i, j, d, rank = i[keep], j[keep], d[keep], rank[keep]
                 yield slice(start+a, start+b), i, self._pos[j], d, rank
                 a = b
+
+
+def _return(frame, sources):
+    frame = frame.reset_index(drop=True)
+    if isinstance(sources, pd.DataFrame):
+        return frame
+    import polars as pl
+    columns = []
+    for key, series in frame.items():
+        dtype = pl.Int64 if pd.api.types.is_integer_dtype(series) else (
+            pl.Float64 if pd.api.types.is_float_dtype(series) else pl.String)
+        values = series.astype(object).where(series.notna(), None).tolist()
+        columns.append(pl.Series(key, values, dtype=dtype))
+    return pl.DataFrame(columns)

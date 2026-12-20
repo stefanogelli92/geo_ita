@@ -1,5 +1,10 @@
 # Public API reference
 
+## Network coverage
+
+See [coverage](coverage.md) for target, weighted, population and land area
+coverage with shared or individual service radii.
+
 ## Cross-table proximity
 
 See [geo_ita.spatial](spatial.md) for nearest neighbours, radius joins,

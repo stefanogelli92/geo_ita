@@ -43,6 +43,10 @@ def main():
         index = SpatialIndex(points)
         assert nearest(points, index).target_row.tolist() == [0, 1]
         assert aggregate_nearby(points, index, radius=100).match_count.tolist() == [1, 1]
+        from geo_ita.spatial import coverage
+        assert coverage(index, points, radius=100).summary["covered_count"] == 2
+        area = coverage(points, mode="area", territory="Roma", radius=500)
+        assert 0 < area.summary["coverage_pct"] < 100
         print(version("geo-ita"), report)
 
 

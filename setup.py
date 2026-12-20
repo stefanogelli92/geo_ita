@@ -16,7 +16,7 @@ requirements = [
 
 setup(
     name="geo_ita",
-    version="0.4.0rc1",
+    version="0.4.0rc2",
     author="Stefano Gelli",
     license="MIT AND CC-BY-4.0",
     license_files=["LICENSE", "docs/DATA_SOURCES.txt"],

@@ -5,9 +5,10 @@ import numpy as np
 import pandas as pd
 
 from .src._distances import _TOLERANCE
-from .src._spatial_index import SpatialIndex, extract, project
+from .src._spatial_index import SpatialIndex, extract, project, _return
+from .src._coverage import CoverageResult, coverage
 
-__all__ = ["SpatialIndex", "nearest", "within_distance", "aggregate_nearby"]
+__all__ = ["CoverageResult", "coverage", "SpatialIndex", "nearest", "within_distance", "aggregate_nearby"]
 
 
 def _metres(value):
@@ -25,20 +26,6 @@ def _prepare(sources, targets, source_xy, target_xy, source_crs, target_crs):
     else:
         index = SpatialIndex(targets, xy=target_xy, crs=target_crs)
     return points, pos, index
-
-
-def _return(frame, sources):
-    frame = frame.reset_index(drop=True)
-    if isinstance(sources, pd.DataFrame):
-        return frame
-    import polars as pl
-    columns = []
-    for key, series in frame.items():
-        dtype = pl.Int64 if pd.api.types.is_integer_dtype(series) else (
-            pl.Float64 if pd.api.types.is_float_dtype(series) else pl.String)
-        values = series.astype(object).where(series.notna(), None).tolist()
-        columns.append(pl.Series(key, values, dtype=dtype))
-    return pl.DataFrame(columns)
 
 
 def _links(sources, targets, k, radius, source_xy, target_xy, source_crs, target_crs):
