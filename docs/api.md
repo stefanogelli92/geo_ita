@@ -66,6 +66,7 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 - `set_regioni_tag(self, column_name: str)`
 - `set_country_tag(self, column_name: str)`
 - `set_latitude_longitude_tag(self, longitude_column: Optional[str]=None, latitude_column: Optional[str]=None, geometry_column: Optional[str]=None)`
+- `set_istat_tags(self, *, comune=None, provincia=None, regione=None, sigla=None)`
 - `set_cap_tag(self, column_name, reference=None, *, boundaries=None)`
 - `start_check(self, *, allow_external_services=False)`
 - `get_results(self, distinct=False, *, all_rows=False)`
@@ -110,5 +111,5 @@ planar distances and the limits of population estimates.
 See [postal and batch checks](postal-batch.md) for input formats and evidence.
 
 - `geo_ita.batch.enrich(frame, *, comune, provincia=None, regione=None, diagnostics=False, suffix=None)`
-- `geo_ita.batch.check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None, reference=None, longitude=None, latitude=None, boundaries=None)`
-- `geo_ita.postal.PostalIndex(source).status(value, code=None)`
+- `geo_ita.batch.check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None, reference=None, longitude=None, latitude=None, boundaries=None, codice_comune=None, codice_provincia=None, codice_regione=None, sigla=None)`
+- `geo_ita.postal.PostalIndex(source=None).status(value, code=None)`

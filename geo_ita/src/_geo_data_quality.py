@@ -45,6 +45,19 @@ class GeoDataQuality:
         self.italy_name = "italy"
         self.detail_level = {}
         self._postal = None
+        self._extra = {}
+        self._xy = False
+
+    def set_istat_tags(self, *, comune=None, provincia=None, regione=None, sigla=None):
+        """Configure separate identifier columns alongside the name fields."""
+        fields = {}
+        for tag, column in [(cfg.TAG_CODICE_COMUNE, comune), (cfg.TAG_CODICE_PROVINCIA, provincia),
+                            (cfg.TAG_CODICE_REGIONE, regione), (cfg.TAG_SIGLA, sigla)]:
+            if column is not None:
+                test_column_in_dataframe(self._source, column)
+                fields[tag] = column
+        self._extra = fields
+        self._row_groups = None
 
     def set_cap_tag(self, column_name, reference=None, *, boundaries=None):
         """Use the offline crosswalk by default. Pass reference=False for format only."""
@@ -106,6 +119,7 @@ class GeoDataQuality:
         else:
             test_column_in_dataframe(self._source, geometry_column)
 
+        self._xy = longitude_column is not None
         # Create point column
         if longitude_column is not None:
             from shapely import points
@@ -204,7 +218,8 @@ class GeoDataQuality:
 
     @staticmethod
     def _clean_denomination(series):
-        series = series.str.lower()  # All strig in lowercase
+        series = series.astype(object) if series.isna().all() else series
+        series = series.str.lower()
         series = series.str.replace(r'[^\w\s]', ' ', regex=True)  # Remove non alphabetic characters
         series = series.str.strip()
         series = series.str.replace(r'\s+', ' ', regex=True)
@@ -267,7 +282,24 @@ class GeoDataQuality:
         if GeoLevel.PROVINCIA in self.detail_level:
             addinfo.set_province_tag(self.detail_level[GeoLevel.PROVINCIA][0])
         if GeoLevel.REGIONE in self.detail_level:
-            addinfo.set_regioni_tag(self.detail_level[GeoLevel.REGIONE][0])
+            tag, kind = self.detail_level[GeoLevel.REGIONE]
+            if kind == CodeLevel.DENOMINATION:
+                # Match against the resolved regional name when available, retaining
+                # the original spelling and its issue in the quality report.
+                canonical = self.original_df[cfg.TAG_REGIONE + "_" + GeoLevel.REGIONE]
+                addinfo.original_df = addinfo.original_df.copy(deep=False)
+                context = canonical.fillna(self.original_df[tag])
+                if GeoLevel.PROVINCIA in self.detail_level:
+                    # An autonomous province label is sometimes supplied instead
+                    # of the region. Require the province itself to agree.
+                    province = self.original_df[cfg.TAG_PROVINCIA + "_" + GeoLevel.PROVINCIA]
+                    alias = self.original_df[cfg.TAG_REGIONE].map({
+                        "prov auton trento": "trento", "prov auton bolzano": "bolzano",
+                        "provincia autonoma di trento": "trento", "provincia autonoma di bolzano": "bolzano"})
+                    same = alias.notna() & alias.eq(province)
+                    context = context.where(~same, self.original_df[cfg.TAG_REGIONE + "_" + GeoLevel.PROVINCIA])
+                addinfo.original_df[tag] = context
+            addinfo.set_regioni_tag(tag)
         addinfo.run_simple_match()
         if comune_code == CodeLevel.DENOMINATION:
             addinfo.run_find_frazioni(allow_external_services=self._allow_external_services)
@@ -291,11 +323,11 @@ class GeoDataQuality:
         self._first_check(GeoLevel.COORDINATES)
 
         points = self.original_df
-        if self._postal:
+        if self._xy:
             import geopandas as gpd
             points = gpd.GeoDataFrame(points, geometry="geometry", crs="EPSG:4326")
         check_df = get_city_from_coordinates(points, suffix=self.DATA_QUALITY_CHECK_TAG,
-                                             include_code=self._postal is not None)
+                                             include_code=True)
         self._point_codes = check_df.get(cfg.TAG_CODICE_COMUNE + self.DATA_QUALITY_CHECK_TAG)
         self.original_df[cfg.TAG_REGIONE + "_" + GeoLevel.COORDINATES] = self._clean_denomination(
             check_df[cfg.TAG_REGIONE + self.DATA_QUALITY_CHECK_TAG])
@@ -317,11 +349,16 @@ class GeoDataQuality:
         if not isinstance(allow_external_services, bool):
             raise TypeError("allow_external_services must be a boolean")
         self._allow_external_services = allow_external_services
-        if not self.detail_level and not self._postal:
+        if not self.detail_level and not self._postal and not self._extra:
             raise ValueError("Configure at least one geographic column first.")
         self._row_groups = None
         columns = list(dict.fromkeys(v[0] for v in self.detail_level.values()))
-        self._city_codes = self._point_codes = None
+        columns.extend(self._extra.values())
+        if len(columns) != len(set(columns)):
+            raise ValueError("Use separate columns for names and codes")
+        if cfg.TAG_CODICE_COMUNE in self._extra and self.detail_level.get(GeoLevel.COMUNE, (None, None))[1] == CodeLevel.CODE:
+            raise ValueError("Configure the municipality code only once")
+        self._city_codes = self._point_codes = self._declared_codes = None
         if self._postal:
             if self._postal[2] is not None and GeoLevel.COORDINATES not in self.detail_level:
                 raise ValueError("Postal boundaries require coordinates")
@@ -331,16 +368,31 @@ class GeoDataQuality:
             if set(columns) & {
                     "cap_status", "cap_veto", "cap_check", "cap_point_status", "cap_zone_status", "cap_rejected_proposal"}:
                 raise ValueError("Rename conflicting CAP input columns")
+        extra_outputs = {self._extra_prefix(key) + suffix for key in self._extra
+                         for suffix in ("_correction", "_check")}
+        if set(columns) & extra_outputs:
+            raise ValueError("Rename conflicting identifier columns")
+        if set(columns) & {"check", "solved", "quality_status", "municipality_status", "municipality_candidate",
+                           "istat_status", "cap_correction", "cap_code_status"}:
+            raise ValueError("Rename conflicting quality output columns")
         frame = self._source[columns]
         # Positional group ids include missing values and do not depend on index uniqueness.
         groups = frame.groupby(columns, sort=False, dropna=False, observed=True).ngroup()
         ids = groups.to_numpy(dtype=np.intp)
         self.original_df = frame.iloc[np.flatnonzero(~groups.duplicated())].reset_index(drop=True).copy()
         if frame.empty:
+            for key in self._extra:
+                prefix = self._extra_prefix(key)
+                self.original_df[prefix + "_check"] = False
+                self.original_df[prefix + "_correction"] = None
             if self._postal:
+                self.original_df["cap_correction"] = None
                 self.original_df["cap_status"] = pd.Series(dtype=str)
                 self.original_df["cap_check"] = self.original_df["cap_veto"] = False
             self.original_df["check"] = self.original_df["solved"] = False
+            for key in ("quality_status", "municipality_status"):
+                self.original_df[key] = pd.Series(dtype=str)
+            self.original_df["municipality_candidate"] = pd.Series(dtype="Int64")
             self._counts = np.array([], dtype=np.int64)
             self._row_groups = ids
             return
@@ -381,17 +433,14 @@ class GeoDataQuality:
             if GeoLevel.COMUNE in self.detail_level:
                 self._check_two_level(GeoLevel.COMUNE, GeoLevel.COORDINATES)
 
+        from geo_ita.src._quality_evidence import reconcile, finish
+        candidate, support, conflict = reconcile(self)
         if self._postal:
             from geo_ita.postal import apply_postal
             apply_postal(self.original_df, *self._postal, self._city_codes, self._point_codes,
-                         cfg.TAG_COMUNE + self.CORRECTION_SUFFIX)
-        check_list = [col for col in self.original_df.columns if col.endswith(self.CHECK_SUFFIX) and col not in columns]
-        self.original_df["check"] = self.original_df[check_list].sum(axis='columns')
-        solved_list = [col for col in self.original_df.columns if col.endswith(self.CORRECTION_SUFFIX) and col not in columns]
-        self.original_df["solved"] = (self.original_df[solved_list].notnull()).sum(axis='columns')
-        self.original_df["solved"] = (self.original_df["solved"] > 0) & (
-                self.original_df["solved"] == self.original_df["check"])
-        self.original_df["check"] = self.original_df["check"] > 0
+                         cfg.TAG_COMUNE + self.CORRECTION_SUFFIX, candidate, support, conflict,
+                         getattr(self, "_declared_codes", None))
+        finish(self.original_df, columns)
 
         self._counts = np.bincount(ids, minlength=len(self.original_df))
         self._row_groups = ids
@@ -484,6 +533,8 @@ class GeoDataQuality:
         if self._postal:
             original_columns.append(self._postal[0])
             original_columns.extend(c for c in plot_data if c.startswith("cap_"))
+        original_columns.extend(self._extra.values())
+        original_columns.extend(["municipality_status", "quality_status"])
         if self._plot_key:
             original_columns.append(self._plot_key)
         if distinct:
@@ -510,7 +561,11 @@ class GeoDataQuality:
         if GeoLevel.COORDINATES in self.detail_level:
             coord_column = self.detail_level[GeoLevel.COORDINATES][0]
             # Create GeoDataframe
-            plot_data = _create_geo_dataframe(plot_data, geo_tag=coord_column)
+            if self._xy:
+                import geopandas as gpd
+                plot_data = gpd.GeoDataFrame(plot_data, geometry=coord_column, crs="EPSG:4326")
+            else:
+                plot_data = _create_geo_dataframe(plot_data, geo_tag=coord_column)
             plot_data["coordinates"] = plot_data[coord_column].apply(
                 lambda p: f"{p.x:.6f}-{p.y:.6f}" if p else None)
             plot_data = plot_data.to_crs("EPSG:3857")
@@ -617,10 +672,21 @@ class GeoDataQuality:
             #    columns.append(TableColumn(field=v[0], title=v[0],
             #                               formatter=HTMLTemplateFormatter(template=self._get_template(level, tag))))
         if self._postal:
-            for field in (self._postal[0], "cap_status", "cap_point_status", "cap_zone_status", "cap_rejected_proposal"):
+            for field in (self._postal[0], "cap_status", "cap_point_status", "cap_code_status",
+                          "cap_zone_status", "cap_correction", "cap_rejected_proposal"):
                 if field in self.plot_data:
                     columns.append(TableColumn(field=field, title=field))
+        for label, field in self._extra.items():
+            prefix = self._extra_prefix(label)
+            for name in (field, prefix + "_check", prefix + "_correction"):
+                columns.append(TableColumn(field=name, title=name))
+        columns.append(TableColumn(field="quality_status", title="Quality"))
         return columns
+
+    @staticmethod
+    def _extra_prefix(label):
+        return {cfg.TAG_CODICE_COMUNE: "istat", cfg.TAG_CODICE_PROVINCIA: "province_code",
+                cfg.TAG_CODICE_REGIONE: "region_code", cfg.TAG_SIGLA: "province_abbr"}[label]
 
     def _create_html_column(self, column, original_column):
         pos = self.plot_data[column + self.CORRECTION_SUFFIX] != ""
@@ -718,7 +784,7 @@ class GeoDataQuality:
 
     def _create_perc_plot(self, ):
         perc_data, legend_data = self._prepare_perc_and_legend_data()
-        perc_plot = figure(height=50, width=1000, x_range=(0, len(self.detail_level) + int(bool(self._postal))), y_range=(0, 1), tools='tap')
+        perc_plot = figure(height=50, width=1000, x_range=(0, len(self.detail_level) + len(self._extra) + int(bool(self._postal))), y_range=(0, 1), tools='tap')
         perc_plot.title.text_font_size = '16pt'
         perc_plot.xgrid.grid_line_color = None
         perc_plot.ygrid.grid_line_color = None
@@ -832,6 +898,14 @@ class GeoDataQuality:
                     [i + 0.8, 0.25,
                      "{} ({}%)".format(n_propose, int(round(n_propose / self.plot_data.shape[0] * 100, 0)))])
                 legend_data.append([i + 0.9, 0.25, Check.SOLVED.value, tag + self.CHECK_SUFFIX])
+            i += 1
+        for key in self._extra:
+            prefix = self._extra_prefix(key)
+            for color, height, suffix in [(Check.WARNING, 0.75, "_check"), (Check.SOLVED, 0.25, "_correction")]:
+                has = self.plot_data[prefix + "_correction"].ne("")
+                n = int((self.plot_data[prefix + "_check"] & (~has if suffix == "_check" else has)).sum())
+                perc_data.append([i + 0.8, height, f"{prefix} {n}"])
+                legend_data.append([i + 0.9, height, color.value, prefix + "_check"])
             i += 1
         if self._postal:
             n = int(self.plot_data["cap_check"].sum())

@@ -23,6 +23,7 @@ class PostalIndex:
     """Load once and reuse across checks. Codes must refer to the same snapshot."""
 
     def __init__(self, source=None):
+        self.national = source is None
         if source is None:
             from geo_ita.src._postal_update import active_path
             source = active_path()
@@ -45,6 +46,11 @@ class PostalIndex:
             pairs[cap].add(municipality)
             self.codes.add(municipality)
         self.by_cap = {k: frozenset(v) for k, v in pairs.items()}
+        inverse = defaultdict(set)
+        for key, codes in pairs.items():
+            for value in codes:
+                inverse[value].add(key)
+        self.single_cap = {k: next(iter(v)) for k, v in inverse.items() if len(v) == 1}
 
     def status(self, value, code=None):
         cap = _cap(value)
@@ -91,32 +97,49 @@ def _zones(source, geometry, caps):
     return result
 
 
-def apply_postal(frame, column, index, boundaries, city_codes, point_codes, correction):
+def apply_postal(frame, column, index, boundaries, city_codes, point_codes, correction,
+                 candidate, support, inconsistent, declared):
     """Check matched candidates before counting solved issues."""
     caps = frame[column]
-    codes = city_codes if city_codes is not None else point_codes
-    if codes is None:
-        codes = [None] * len(frame)
+    codes = candidate if city_codes is None else city_codes.fillna(candidate)
     if index is None:
         frame["cap_status"] = caps.map(lambda v: "missing" if _cap(v) is None else
                                        "malformed" if not _cap(v) else "format_only")
     else:
         frame["cap_status"] = [index.status(c, k) for c, k in zip(caps, codes)]
-    issues = frame.cap_status.isin(["missing", "malformed", "unknown_cap", "uncovered_code", "conflict"])
+    # An incomplete reference or an inconclusive spatial lookup cannot disprove a CAP.
+    issues = frame.cap_status.isin(["missing", "malformed"])
     conflict = frame.cap_status.eq("conflict")
+    compatible = frame.cap_status.isin(["compatible", "compatible_shared"])
     if index is not None and point_codes is not None:
         frame["cap_point_status"] = [index.status(c, k) for c, k in zip(caps, point_codes)]
-        issues |= frame.cap_point_status.isin(["uncovered_code", "conflict"])
         conflict |= frame.cap_point_status.eq("conflict")
+        compatible |= frame.cap_point_status.isin(["compatible", "compatible_shared"])
+    if index is not None and declared is not None:
+        frame["cap_code_status"] = [index.status(c, k) for c, k in zip(caps, declared)]
+        conflict |= frame.cap_code_status.eq("conflict")
+        compatible |= frame.cap_code_status.isin(["compatible", "compatible_shared"])
+    # Disagreement between municipality sources remains a geographic issue.
+    # Do not blame a CAP compatible with one of those sources.
+    conflict &= ~(inconsistent & compatible)
     if boundaries is not None:
         frame["cap_zone_status"] = _zones(boundaries, frame.geometry, caps)
-        issues |= frame.cap_zone_status.isin(["conflict", "ambiguous", "invalid_point"])
-        conflict |= frame.cap_zone_status.isin(["conflict", "ambiguous"])
-    frame["cap_check"] = issues
+        conflict |= frame.cap_zone_status.eq("conflict")
+    frame["cap_check"] = issues | conflict
     frame["cap_veto"] = False
+    frame["cap_correction"] = pd.Series(None, index=frame.index, dtype="object")
+    # Require two agreeing municipality sources before proposing a different
+    # postal code. Never infer uniqueness from an arbitrary partial crosswalk.
+    corroborated = support.ge(2) & ~inconsistent
+    if index is not None and index.national and boundaries is None:
+        suggest = corroborated & frame.cap_status.isin(["missing", "malformed", "conflict"])
+        frame["cap_correction"] = candidate.map(index.single_cap).where(suggest)
+    if boundaries is not None:
+        corroborated &= ~frame.cap_zone_status.eq("conflict")
+
     if correction in frame:
         # Keep the proposed value for the audit, never present it as a safe correction.
-        veto = conflict & frame[correction].notna()
+        veto = (conflict | frame.cap_status.eq("conflict")) & ~corroborated & frame[correction].notna()
         frame["cap_veto"] = veto
         frame["cap_rejected_proposal"] = frame[correction].where(veto)
         frame.loc[veto, correction] = None

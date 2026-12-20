@@ -60,13 +60,15 @@ def enrich(frame, *, comune, provincia=None, regione=None, diagnostics=False, su
 
 
 def check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None,
-                  reference=None, longitude=None, latitude=None, boundaries=None):
+                  reference=None, longitude=None, latitude=None, boundaries=None,
+                  codice_comune=None, codice_provincia=None, codice_regione=None, sigla=None):
     """Keep all rows and attach quality evidence. Filter check for issues."""
     if (longitude is None) != (latitude is None):
         raise ValueError("Provide both longitude and latitude")
     if cap is None and (reference is not None or boundaries is not None):
         raise ValueError("A postal reference requires a cap column")
-    keys = [k for k in (comune, provincia, regione, cap, longitude, latitude) if k is not None]
+    keys = [k for k in (comune, provincia, regione, cap, longitude, latitude,
+                       codice_comune, codice_provincia, codice_regione, sigla) if k is not None]
     if not keys:
         raise ValueError("Configure at least one geographic field")
     data, distinct = _project(frame, keys)
@@ -76,6 +78,8 @@ def check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None,
         quality.set_latitude_longitude_tag(longitude, latitude)
     if cap is not None:
         quality.set_cap_tag(cap, reference, boundaries=boundaries)
+    quality.set_istat_tags(comune=codice_comune, provincia=codice_provincia,
+                           regione=codice_regione, sigla=sigla)
     quality.start_check()
     result = quality.get_results(all_rows=True)
     if longitude is not None:

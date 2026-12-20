@@ -880,7 +880,7 @@ def get_city_from_coordinates(
 
     # Create a GeoDataFrame from the input dataframe coordinates
     geo_df = _create_geo_dataframe(df, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)
-    geo_df = geo_df[geo_df["geometry"].notnull()]  # Drop rows with missing geometries
+    geo_df = geo_df[geo_df.geometry.notna() & ~geo_df.geometry.is_empty & geo_df.geometry.is_valid].copy()
     geo_df = geo_df[["key_mapping", "geometry"]].drop_duplicates()  # Remove duplicate geometries
 
     # Ensure points are in the correct projection
@@ -891,13 +891,12 @@ def get_city_from_coordinates(
     # Perform spatial join with city boundaries
     map_city = gpd.sjoin(geo_df, df_comuni, predicate="within", how="left")
 
-    # Log missing points
-    missing_points = map_city[map_city[cfg.TAG_COMUNE].isna() & (~map_city["geometry"].is_empty)]["geometry"].unique()
-    if len(missing_points):
-        log.warning(f"Unable to find the city for {len(missing_points)} points: "
-                    f"{[(pt.x, pt.y) for pt in missing_points]}")
-    else:
-        log.info("Found the correct city for each point.")
+    # Keep one result per input even at overlapping boundaries.
+    ambiguous = map_city["key_mapping"].duplicated(keep=False)
+    map_city = map_city.loc[~ambiguous]
+    missing = len(df) - map_city[cfg.TAG_COMUNE].notna().sum()
+    if missing:
+        log.warning("No unique municipality for %d rows", missing)
 
     # Select relevant columns for the final mapping
     output_column = [cfg.TAG_COMUNE, cfg.TAG_PROVINCIA, cfg.TAG_SIGLA, cfg.TAG_REGIONE]

@@ -57,7 +57,8 @@ def test_empty_and_unknown_reference():
         q = GeoDataQuality(pd.DataFrame({"zip": values}))
         q.set_cap_tag("zip", pd.DataFrame({"cap": ["00101"], "codice_comune": [1]}))
         q.start_check()
-        assert q.get_results().cap_status.tolist() == ["unknown_cap"] * len(values)
+        assert q.get_results(all_rows=True).cap_status.tolist() == ["unknown_cap"] * len(values)
+        assert q.get_results().empty
 
 
 def test_packaged_reference(monkeypatch, tmp_path):

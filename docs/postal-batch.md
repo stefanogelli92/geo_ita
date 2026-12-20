@@ -55,14 +55,17 @@ A five-digit integer is accepted. A four-digit value is never silently padded.
 | compatible / compatible_shared | Pair found, with one or several possible municipalities for this CAP. Address accuracy remains unknown. |
 | conflict | Both codes occur in the reference, but this pair is absent. Review both values and their dates. |
 | missing / malformed | Empty or invalid format. |
-| unknown_cap / uncovered_code | Insufficient reference coverage. Review separately from conflicts. |
+| unknown_cap / uncovered_code | Insufficient reference coverage. Informational only. |
 | no_match / format_only | No municipality candidate or no crosswalk. Neither proves compatibility. |
-| cap_check | Postal review flag. It contributes to check and keeps the row unresolved. |
-| cap_veto | A conflict or ambiguous polygon suppressed a proposed municipality correction. Inspect cap_rejected_proposal. Other geographic proposals remain visible. |
+| cap_check | Combined postal issue. A row requires a CAP proposal to be fully covered when this is true. |
+| cap_veto | A conflict suppressed a proposed municipality correction. Inspect cap_rejected_proposal. Other geographic proposals remain visible. |
 | solved | The quality rules have proposals covering the detected issues. No input has been corrected automatically. |
 
-A shared CAP never resolves a homonym by itself. A missing CAP or an unverified
-code can leave a proposal visible with solved false. Filter by solved before using
+A shared CAP never resolves a homonym by itself. A missing CAP can leave a proposal visible with solved false.
+Unknown CAPs, uncovered municipalities, ambiguous polygons and invalid points
+do not by themselves raise a postal issue or veto proposed changes. When
+municipalities disagree, compatibility with one of them leaves the geographic
+conflict open without blaming the CAP. A definite polygon conflict still counts. Filter by solved before using
 suggestions. Format-only success says nothing about whether a CAP exists.
 
 ## Coordinates
@@ -116,3 +119,5 @@ malformed CAP among unknowns. The current review keeps those categories separate
 These are comparisons of existing predictions, not independently verified
 address labels. Of 299 conflicting locality predictions, 230 agree with the
 benchmark code. Keep the original value and review the evidence.
+
+See [joint quality checks](joint-quality.md) for municipality candidates, partial proposals and CAP corrections.
