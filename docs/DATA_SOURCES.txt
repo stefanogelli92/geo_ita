@@ -24,3 +24,10 @@ standardised names, aligned population codes, filtered administrative changes
 and reformatted tables for offline use. The ANPR archive is limited to five
 historical fields. Original boundary shapes are retained. The source agencies
 do not endorse this package. No OSM index, pharmacy records or HDX grid included.
+
+Garda Informatica, Database Comuni Italiani, 18 December 2026
+https://www.gardainformatica.it/database-comuni-italiani
+https://www.gardainformatica.it/gi_db_comuni/gi_db_comuni-2026-12-18-49b5e.zip
+MIT License. The unmodified csv/gi_cap.csv and original README are included
+in geo_ita/_postal_data/garda.zip along with the license and source digest.
+This independent crosswalk is not an official address registry.

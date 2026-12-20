@@ -844,7 +844,8 @@ def get_city_from_coordinates(
     longitude_column: Optional[str] = None,
     geometry_column: Optional[str] = None,
     suffix: Optional[str] = None,
-    handle_duplicate_column: str = "error"
+    handle_duplicate_column: str = "error",
+    include_code: bool = False
 ) -> pd.DataFrame:
     """
     Map geographic information (city, province, region) to a dataframe based on coordinates.
@@ -900,6 +901,8 @@ def get_city_from_coordinates(
 
     # Select relevant columns for the final mapping
     output_column = [cfg.TAG_COMUNE, cfg.TAG_PROVINCIA, cfg.TAG_SIGLA, cfg.TAG_REGIONE]
+    if include_code:
+        output_column.append(cfg.TAG_CODICE_COMUNE)
     map_city = map_city[["key_mapping"] +output_column]
 
     check_duplicate_column_output(df, map_city, output_column, suffix, handle_duplicate_column, log)

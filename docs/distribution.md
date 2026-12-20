@@ -5,7 +5,7 @@ checkout. Otherwise Python can import the local source tree first.
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\geo_ita-0.1.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\geo_ita-0.2.0-py3-none-any.whl
 .\.venv\Scripts\python.exe -m pip check
 .\.venv\Scripts\python.exe -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
 .\.venv\Scripts\python.exe -m geo_ita.update_istat --check
@@ -91,4 +91,28 @@ The subsequent smoke test checks imports and core data without network access.
 For optional background tiles install contextily. The density module requires
 scikit-learn and its experimental plotting code needs geoplot. For a local
 wheel, pip accepts extras appended to the filename, for example
-`python -m pip install "./geo_ita-0.1.0-py3-none-any.whl[basemap,density]"`.
+`python -m pip install "./geo_ita-0.2.0-py3-none-any.whl[basemap,density]"`.
+
+### Optional Polars and postal sources
+
+Install with `python -m pip install "./geo_ita-0.2.0-py3-none-any.whl[polars]"`.
+The wheel includes ISTAT and the Garda CAP table. [Postal polygons](postal-batch.md)
+are optional user data. The following commands also work from a checkout.
+
+```powershell
+python -m geo_ita.update_istat --with-cap --check
+python -m geo_ita.update_istat --cap-only --dry-run
+python -m geo_ita.update_istat --cap-only
+python -m geo_ita.update_istat --with-cap
+```
+
+The last command installs ISTAT first and then validates the latest Garda table
+against it. These steps commit independently. If Garda fails, the previous CAP
+table remains available. Retry with --cap-only. With --dry-run, CAP is checked
+against the currently installed registry. --year applies only to ISTAT.
+Use --cap-file with a local Garda ZIP for a dated postal reference.
+The updater requires at least 4,200 distinct CAPs and 95% municipality coverage
+to guard against truncated national archives. Inspect missing and extra codes.
+An installed data_sources/postal/garda.zip under the active data home takes
+priority over the packaged version. Existing PostalIndex objects keep their
+loaded data, so create a new index after an update.

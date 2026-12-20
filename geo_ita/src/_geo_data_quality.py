@@ -44,6 +44,18 @@ class GeoDataQuality:
         self.unique_key_column = None
         self.italy_name = "italy"
         self.detail_level = {}
+        self._postal = None
+
+    def set_cap_tag(self, column_name, reference=None, *, boundaries=None):
+        """Use the offline crosswalk by default. Pass reference=False for format only."""
+        from geo_ita.postal import PostalIndex
+        test_column_in_dataframe(self._source, column_name)
+        if reference is False:
+            reference = None
+        elif not isinstance(reference, PostalIndex):
+            reference = PostalIndex(reference)
+        self._postal = (column_name, reference, boundaries)
+        self._row_groups = None
 
     @validate
     def set_unique_key_column(self, column_name: str):
@@ -272,12 +284,19 @@ class GeoDataQuality:
             check_df[cfg.TAG_COMUNE + self.DATA_QUALITY_CHECK_TAG])
 
         code_column = get_tag_registry(CodeLevel.CODE, GeoLevel.COMUNE) + self.DATA_QUALITY_CHECK_TAG
-        self._second_check(GeoLevel.COMUNE, check_df.get(code_column))
+        self._city_codes = check_df.get(code_column)
+        self._second_check(GeoLevel.COMUNE, self._city_codes)
 
     def _check_coordinates(self):
         self._first_check(GeoLevel.COORDINATES)
 
-        check_df = get_city_from_coordinates(self.original_df, suffix=self.DATA_QUALITY_CHECK_TAG)
+        points = self.original_df
+        if self._postal:
+            import geopandas as gpd
+            points = gpd.GeoDataFrame(points, geometry="geometry", crs="EPSG:4326")
+        check_df = get_city_from_coordinates(points, suffix=self.DATA_QUALITY_CHECK_TAG,
+                                             include_code=self._postal is not None)
+        self._point_codes = check_df.get(cfg.TAG_CODICE_COMUNE + self.DATA_QUALITY_CHECK_TAG)
         self.original_df[cfg.TAG_REGIONE + "_" + GeoLevel.COORDINATES] = self._clean_denomination(
             check_df[cfg.TAG_REGIONE + self.DATA_QUALITY_CHECK_TAG])
         self.original_df[cfg.TAG_PROVINCIA + "_" + GeoLevel.COORDINATES] = self._clean_denomination(
@@ -298,16 +317,29 @@ class GeoDataQuality:
         if not isinstance(allow_external_services, bool):
             raise TypeError("allow_external_services must be a boolean")
         self._allow_external_services = allow_external_services
-        if not self.detail_level:
+        if not self.detail_level and not self._postal:
             raise ValueError("Configure at least one geographic column first.")
         self._row_groups = None
         columns = list(dict.fromkeys(v[0] for v in self.detail_level.values()))
+        self._city_codes = self._point_codes = None
+        if self._postal:
+            if self._postal[2] is not None and GeoLevel.COORDINATES not in self.detail_level:
+                raise ValueError("Postal boundaries require coordinates")
+            if self._postal[0] in columns:
+                raise ValueError("Use a separate CAP column")
+            columns.append(self._postal[0])
+            if set(columns) & {
+                    "cap_status", "cap_veto", "cap_check", "cap_point_status", "cap_zone_status", "cap_rejected_proposal"}:
+                raise ValueError("Rename conflicting CAP input columns")
         frame = self._source[columns]
         # Positional group ids include missing values and do not depend on index uniqueness.
         groups = frame.groupby(columns, sort=False, dropna=False, observed=True).ngroup()
         ids = groups.to_numpy(dtype=np.intp)
         self.original_df = frame.iloc[np.flatnonzero(~groups.duplicated())].reset_index(drop=True).copy()
         if frame.empty:
+            if self._postal:
+                self.original_df["cap_status"] = pd.Series(dtype=str)
+                self.original_df["cap_check"] = self.original_df["cap_veto"] = False
             self.original_df["check"] = self.original_df["solved"] = False
             self._counts = np.array([], dtype=np.int64)
             self._row_groups = ids
@@ -349,9 +381,13 @@ class GeoDataQuality:
             if GeoLevel.COMUNE in self.detail_level:
                 self._check_two_level(GeoLevel.COMUNE, GeoLevel.COORDINATES)
 
-        check_list = [col for col in self.original_df.columns if self.CHECK_SUFFIX in col]
+        if self._postal:
+            from geo_ita.postal import apply_postal
+            apply_postal(self.original_df, *self._postal, self._city_codes, self._point_codes,
+                         cfg.TAG_COMUNE + self.CORRECTION_SUFFIX)
+        check_list = [col for col in self.original_df.columns if col.endswith(self.CHECK_SUFFIX) and col not in columns]
         self.original_df["check"] = self.original_df[check_list].sum(axis='columns')
-        solved_list = [col for col in self.original_df.columns if self.CORRECTION_SUFFIX in col]
+        solved_list = [col for col in self.original_df.columns if col.endswith(self.CORRECTION_SUFFIX) and col not in columns]
         self.original_df["solved"] = (self.original_df[solved_list].notnull()).sum(axis='columns')
         self.original_df["solved"] = (self.original_df["solved"] > 0) & (
                 self.original_df["solved"] == self.original_df["check"])
@@ -377,10 +413,12 @@ class GeoDataQuality:
                     "issue_rate": issues / total if total else 0.0}
         return {"rows": counts(self._counts), "distinct": counts(np.ones_like(self._counts))}
 
-    def get_results(self, distinct=False) -> pd.DataFrame:
-        """Return flagged rows only. Distinct results omit individual IDs and include counts."""
+    def get_results(self, distinct=False, *, all_rows=False) -> pd.DataFrame:
+        """Return flagged rows by default or all rows for audit. Distinct results omit individual IDs and include counts."""
         self._require_results()
         flags = self.original_df["check"].to_numpy(dtype=bool)
+        if all_rows:
+            flags = np.ones_like(flags)
         if distinct:
             result = self.original_df.loc[flags].copy()
             if "affected_rows" in result:
@@ -443,6 +481,9 @@ class GeoDataQuality:
             for target in self.detail_level for source in self.detail_level
             if f"{get_tag_registry(CodeLevel.DENOMINATION, target)}_{source}" in plot_data
         ]
+        if self._postal:
+            original_columns.append(self._postal[0])
+            original_columns.extend(c for c in plot_data if c.startswith("cap_"))
         if self._plot_key:
             original_columns.append(self._plot_key)
         if distinct:
@@ -575,6 +616,10 @@ class GeoDataQuality:
             # else:
             #    columns.append(TableColumn(field=v[0], title=v[0],
             #                               formatter=HTMLTemplateFormatter(template=self._get_template(level, tag))))
+        if self._postal:
+            for field in (self._postal[0], "cap_status", "cap_point_status", "cap_zone_status", "cap_rejected_proposal"):
+                if field in self.plot_data:
+                    columns.append(TableColumn(field=field, title=field))
         return columns
 
     def _create_html_column(self, column, original_column):
@@ -673,7 +718,7 @@ class GeoDataQuality:
 
     def _create_perc_plot(self, ):
         perc_data, legend_data = self._prepare_perc_and_legend_data()
-        perc_plot = figure(height=50, width=1000, x_range=(0, len(self.detail_level)), y_range=(0, 1), tools='tap')
+        perc_plot = figure(height=50, width=1000, x_range=(0, len(self.detail_level) + int(bool(self._postal))), y_range=(0, 1), tools='tap')
         perc_plot.title.text_font_size = '16pt'
         perc_plot.xgrid.grid_line_color = None
         perc_plot.ygrid.grid_line_color = None
@@ -720,7 +765,7 @@ class GeoDataQuality:
                         var y_val = df0[key].length + 0.5
                         df[key] = [];
                         for (i = 0; i < df0[key].length;i++){{
-                            if (column_selected.includes("coordinates")) {{
+                            if (column_selected.includes("coordinates") || column_selected === "cap_check") {{
                                 if (df0[column_selected][i]){{
                                     if (key == "y"){{
                                         y_val = y_val - 1
@@ -788,6 +833,10 @@ class GeoDataQuality:
                      "{} ({}%)".format(n_propose, int(round(n_propose / self.plot_data.shape[0] * 100, 0)))])
                 legend_data.append([i + 0.9, 0.25, Check.SOLVED.value, tag + self.CHECK_SUFFIX])
             i += 1
+        if self._postal:
+            n = int(self.plot_data["cap_check"].sum())
+            perc_data.append([i + 0.8, 0.75, f"CAP {n} ({n / len(self.plot_data):.0%})"])
+            legend_data.append([i + 0.9, 0.75, Check.WARNING.value, "cap_check"])
         return np.array(perc_data), np.array(legend_data)
 
     def _create_map_plot(self, add_map_background=False):

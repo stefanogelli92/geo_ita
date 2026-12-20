@@ -33,6 +33,11 @@ def main():
         matcher.set_comuni_tag("city")
         matcher.run_simple_match()
         assert matcher.get_result().codice_comune.astype(int).tolist() == [100005, 15146]
+        from geo_ita.batch import check_quality
+        checked = check_quality(pd.DataFrame({"city": ["Pratoo", "Pratoo", "Roma"],
+                                              "zip": ["59100", "20121", "00184"]}), comune="city", cap="zip")
+        assert checked.cap_status.tolist() == ["compatible", "conflict", "compatible"]
+        assert checked.cap_veto.tolist() == [False, True, False]
         print(version("geo-ita"), report)
 
 

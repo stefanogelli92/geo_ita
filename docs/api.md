@@ -49,7 +49,7 @@ similarity are weaker evidence; review proposals before using them.
 - `get_geo_info_from_comune(comune: str, provincia: str=None, regione: str=None, flag_find_frazioni: bool=True, *, allow_external_services: bool=False)`
 - `get_geo_info_from_regione(regione: str)`
 - `get_geo_info_from_provincia(provincia: str, regione: str=None)`
-- `get_city_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
+- `get_city_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error', include_code: bool=False)`
 - `get_coordinates_from_address(df: pd.DataFrame, address_column: str, comune_column: Optional[str]=None, provincia_column: Optional[str]=None, regione_column: Optional[str]=None, n_url_read: int=1, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
 - `get_address_from_coordinates(df: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, suffix: Optional[str]=None, handle_duplicate_column: str='error')`
 - `aggregate_point_by_distance(df: pd.DataFrame, distance_in_meters: Union[int, float], latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, output_column: str='aggregation_code', input_crs=None)`
@@ -66,8 +66,9 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 - `set_regioni_tag(self, column_name: str)`
 - `set_country_tag(self, column_name: str)`
 - `set_latitude_longitude_tag(self, longitude_column: Optional[str]=None, latitude_column: Optional[str]=None, geometry_column: Optional[str]=None)`
+- `set_cap_tag(self, column_name, reference=None, *, boundaries=None)`
 - `start_check(self, *, allow_external_services=False)`
-- `get_results(self, distinct=False)`
+- `get_results(self, distinct=False, *, all_rows=False)`
 - `get_summary(self)`
 - `plot_result(self, background_color: str='white', text_color: str='black', title: str='Geographical DataQuality', subtitle: str=None, save_in_path: Union[str, Path]=None, distinct: bool=False, add_map_background: bool=False)`
 
@@ -103,3 +104,11 @@ location is the Web Mercator centroid. Pass points for precise control.
 
 The [distance benchmark](distance-benchmark.md) documents the change from
 planar distances and the limits of population estimates.
+
+## Batch API
+
+See [postal and batch checks](postal-batch.md) for input formats and evidence.
+
+- `geo_ita.batch.enrich(frame, *, comune, provincia=None, regione=None, diagnostics=False, suffix=None)`
+- `geo_ita.batch.check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None, reference=None, longitude=None, latitude=None, boundaries=None)`
+- `geo_ita.postal.PostalIndex(source).status(value, code=None)`

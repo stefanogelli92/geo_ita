@@ -25,7 +25,40 @@ customer rows keep their original order and index. Diagnostics are opt-in.
 
 [Install](#installation-and-data) · [API](docs/api.md) · [Examples](#quick-examples)
 
+## Customer data quality with pandas or Polars
+
+**Which records need a second look?** A shared postal code can agree with
+several municipalities. A conflicting CAP can also make an otherwise plausible
+spelling correction unsafe. Keep the original value and review the evidence.
+
+```python
+from geo_ita.batch import check_quality
+
+customers = pd.DataFrame({"city": ["Pratoo", "Pratoo"], "zip": ["59100", "20121"]})
+audit = check_quality(customers, comune="city", cap="zip")
+print(audit[["city", "zip", "cap_status", "cap_veto", "solved"]])
+```
+
+The first row retains a proposal for Prato. The second keeps it in
+`cap_rejected_proposal` for review. The offline Garda Informatica table
+covers 7,893 of 7,896 municipalities in the included ISTAT snapshot. A shared
+CAP can support multiple candidates. A conflict calls for review.
+
+Filter on `check` to see issues. `solved` means a proposal covers each issue.
+A valid row has both flags set to False. Original values remain unchanged.
+
+Pass a Polars DataFrame to the same functions with the optional `polars`
+extra. [Batch matching, CAP sources and coordinates](docs/postal-batch.md).
+
 ## Matching performance
+
+With a million synthetic customer rows and repeated municipality names,
+median batch times on a Windows machine were **1.57 s with pandas** and
+**1.11 s with Polars**. On Linux they were **1.48 s** and **1.15 s**.
+Three warm runs per engine, excluding data generation. Key diversity and
+hardware affect the result. Run `python -m examples.benchmark_batch` to compare.
+
+### Earlier pandas benchmark
 
 A synthetic batch of **1 million rows** with repeated names and provinces took
 **1.73 s** in 0.1.0 versus 3.11 s in 0.1.0rc2. Median of three Linux runs with
@@ -84,7 +117,7 @@ With Python 3.11 or 3.12, open a directory outside the source checkout and
 install the downloaded wheel:
 
 ```bash
-python -m pip install geo_ita-0.1.0-py3-none-any.whl
+python -m pip install geo_ita-0.2.0-py3-none-any.whl
 python -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
 ```
 
@@ -93,7 +126,9 @@ prepares local files offline, then returns 7,896 municipalities on a fresh
 installation. Existing local references take priority. Use
 `python -m geo_ita.update_istat --check` to inspect yours or
 `python -m geo_ita.update_istat` to refresh it. The optional OSM index and HDX
-population grid are separate. See [packaging and data locations](docs/distribution.md).
+population grid are separate. Run `python -m geo_ita.update_istat --with-cap`
+to refresh ISTAT and CAP, or `python -m geo_ita.update_istat --cap-only` for
+just the postal table. Add `--check` for offline validation. See [packaging and data locations](docs/distribution.md).
 
 Static online map backgrounds require the `basemap` extra. Experimental
 density tools use the `density` extra. Standard map imports, matching and
@@ -253,4 +288,5 @@ See the [public API reference](docs/api.md) and [testing instructions](docs/test
 The software is distributed under the [MIT License](LICENSE).
 The packaged ISTAT data and the Ministry of the Interior's ANPR historical
 municipality data are attributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The Garda Informatica CAP table is distributed under MIT.
 See [sources and transformations](docs/DATA_SOURCES.txt).

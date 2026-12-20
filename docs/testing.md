@@ -60,3 +60,15 @@ recovery, year selection, SDMX observations and inconsistent aggregates offline.
 Run `python -m tools.update_istat --check` to validate the installed snapshot.
 For a live preview, use `python -m tools.update_istat --dry-run`. See the
 [update guide](istat-update.md) before publishing a different year.
+
+## Release checks
+
+Install the optional engine with `python -m pip install "polars>=1.24,<3"`
+for both backends. Run `python -m pytest -q Test/unit Test/integration` with
+the 2026 registry available. The offline GitHub Actions workflow runs only the
+unit suite, including a packaged CAP lookup, on Ubuntu 3.11 and Windows 3.12.
+The separate wheel smoke test disables networking and starts with an empty
+data home. See [distribution](distribution.md).
+
+Run `python -m examples.check_postal` with or without `--polars`. Supply a
+local Garda ZIP as a positional argument to override the active reference.

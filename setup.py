@@ -15,7 +15,7 @@ requirements = [
 
 setup(
     name="geo_ita",
-    version="0.1.0",
+    version="0.2.0",
     author="Stefano Gelli",
     license="MIT AND CC-BY-4.0",
     license_files=["LICENSE", "docs/DATA_SOURCES.txt"],
@@ -26,9 +26,9 @@ setup(
     packages=find_packages(include=["geo_ita", "geo_ita.*"]),
     python_requires=">=3.11,<3.13",
     install_requires=requirements,
-    extras_require={"basemap": ["contextily"], "density": ["geoplot", "scikit-learn"]},
+    extras_require={"polars": ["polars>=1.24,<3"], "basemap": ["contextily"], "density": ["geoplot", "scikit-learn"]},
     include_package_data=False,
-    package_data={"geo_ita": ["_snapshot/*.json", "_snapshot/anpr.csv", "_snapshot/*.txt",
+    package_data={"geo_ita": ["_postal_data/garda.zip", "_snapshot/*.json", "_snapshot/anpr.csv", "_snapshot/*.txt",
                               "_snapshot/comuni/*", "_snapshot/province/*", "_snapshot/regioni/*"]},
     entry_points={"console_scripts": ["geo-ita-update=geo_ita.update_istat:main"]},
     classifiers=["Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12"],

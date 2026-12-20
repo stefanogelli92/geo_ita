@@ -53,8 +53,10 @@ def main():
         (project / "docs").mkdir()
         shutil.copyfile(ROOT / "docs/DATA_SOURCES.txt", project / "docs/DATA_SOURCES.txt")
         package = project / "geo_ita"
+        (package / "_postal_data").mkdir(parents=True)
+        shutil.copyfile(ROOT / "geo_ita/_postal_data/garda.zip", package / "_postal_data/garda.zip")
         for folder in ("geo_ita", "geo_ita/src"):
-            (project / folder).mkdir()
+            (project / folder).mkdir(exist_ok=True)
             for src in (ROOT / folder).glob("*.py"):
                 shutil.copyfile(src, project / folder / src.name)
         export_snapshot(root_path, package / "_snapshot")
