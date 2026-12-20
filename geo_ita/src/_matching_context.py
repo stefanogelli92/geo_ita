@@ -43,6 +43,9 @@ def normalize_names(series):
 def name_forms(value):
     if is_missing(value):
         return set()
+    if "/" not in str(value):
+        alias = normalize_name(value)
+        return {alias} if alias else set()
     parts = str(value).split("/")
     return {n for a in [value, *parts, "/".join(parts[::-1])]
             if (n := normalize_name(a))}
@@ -63,9 +66,14 @@ def _name_index(registry, keys, level):
     bilingual = tag + cfg.TAG_ITA_STRANIERA
     if bilingual in registry:
         columns.append(bilingual)
+    # Cache only within this reference index. Province and region names repeat
+    # thousands of times and must not be shared across snapshot updates.
+    forms = {}
     for key, values in zip(keys, registry[columns].itertuples(index=False, name=None)):
         for value in values:
-            for alias in name_forms(value):
+            if value not in forms:
+                forms[value] = name_forms(value)
+            for alias in forms[value]:
                 index[alias].add(key)
     for english, local in cfg.rename_english_name.items():
         local_keys = index.get(normalize_name(local))
@@ -154,7 +162,7 @@ class CandidateIndex:
         return self.names.get(normalize_name(value), set())
 
     def compatible(self, candidates, row):
-        return candidates & self.context.allowed(row)
+        return candidates & self.context.allowed(row) if candidates else set()
 
     @staticmethod
     def unique(candidates):

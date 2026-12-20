@@ -127,9 +127,14 @@ class AddGeographicalInfo:
         """
         self.detail_level = dict(sorted(self.detail_level.items()))
         geo_columns = [name for name, _ in self.detail_level.values()]
-        self.df = self.original_df[geo_columns].copy().drop_duplicates().reset_index(drop=True)
+        # One positional ID per source row. Grouping by value keeps duplicate
+        # input indexes and missing context independent of pandas index labels.
+        geo = self.original_df[geo_columns]
+        ids = geo.groupby(geo_columns, sort=False, dropna=False, observed=True).ngroup()
+        self._row_ids = ids.to_numpy(dtype=np.intp)
+        self.df = geo.iloc[np.flatnonzero(~ids.duplicated().to_numpy())].reset_index(drop=True)
         self.df[self.MATCH_COLUMN] = self.df[geo_columns[0]]
-        self.df = self.df[~self.df[self.MATCH_COLUMN].map(is_missing)].copy()
+        self.df = self.df.loc[~self.df[self.MATCH_COLUMN].map(is_missing).astype(bool)].copy()
 
     def _match_with_istat_registry(self):
         geo_level, (_, kind) = next(iter(self.detail_level.items()))
@@ -158,12 +163,15 @@ class AddGeographicalInfo:
             clean = normalize_name
         self.df[self.MATCH_COLUMN] = self.df[source].map(clean).astype(object)
         pending = []
-        for i, row in self.df.iterrows():
+        columns = self.df.columns
+        matched = self.df[self.MATCH_COLUMN].to_dict()
+        for i, values in zip(self.df.index, self.df.itertuples(index=False, name=None)):
+            row = dict(zip(columns, values))
             value = row[self.MATCH_COLUMN]
             direct = lookup.candidates(value, kind)
             compatible = lookup.compatible(direct, row)
             if (key := lookup.unique(compatible)) is not None:
-                self.df.at[i, self.MATCH_COLUMN] = key
+                matched[i] = key
             else:
                 pending.append((i, row, direct, compatible))
                 if len(compatible) > 1:
@@ -213,10 +221,11 @@ class AddGeographicalInfo:
             if len(compatible) > 1:
                 self._ambiguous_identity_rows.add(i)
             if (key := lookup.unique(compatible)) is not None:
-                self.df.at[i, self.MATCH_COLUMN] = key
+                matched[i] = key
                 self._match_steps[i] = (method, None, None)
             elif candidates and not compatible:
                 self._match_steps[i] = (None, None, "context_conflict")
+        self.df[self.MATCH_COLUMN] = pd.Series(matched, index=self.df.index, dtype=object)
         self._check_non_match(lookup.context.all_keys)
         log.info("Matched %d of %d distinct input rows", len(self.df) - len(self.not_match), len(self.df))
 
@@ -462,7 +471,8 @@ class AddGeographicalInfo:
 
     def _diagnostic_rows(self):
         level, (source, kind) = next(iter(self.detail_level.items()))
-        for i, row in self.df.iterrows():
+        for i, values in zip(self.df.index, self.df.itertuples(index=False, name=None)):
+            row = dict(zip(self.df.columns, values))
             key = row[self.MATCH_COLUMN]
             method, score, reason = self._match_steps.get(i, (None, None, None))
             if key in self._lookup.context.all_keys:
@@ -521,7 +531,7 @@ class AddGeographicalInfo:
         # Log results
         n_not_match = self.not_match[self.MATCH_COLUMN].nunique()
         if n_not_match > 0:
-            log.warning(f"Unable to find {n_not_match} unique values: {self.get_not_matched_list()}")
+            log.warning("Unable to match %d distinct values", n_not_match)
         else:
             log.info(f"Found every values.")
 
@@ -536,16 +546,31 @@ class AddGeographicalInfo:
             details = pd.DataFrame(list(self._diagnostic_rows()), columns=diagnostics, index=mapping.index)
             details[diagnostics[2]] = details[diagnostics[2]].astype("Float64")
             mapping = pd.concat([mapping, details], axis=1)
-        original = self.original_df.merge(mapping,
-                                          on=join_columns, how="left", validate="many_to_one")
+        output_columns = [c for c in self.OUTPUT_COLUMNS if c in self.istat_registry]
+        registry = self.istat_registry[[self.MATCH_COLUMN] + output_columns].copy()
+        if not add_missing and not drop_not_match:
+            # Join once per distinct input. Expand only the requested output
+            # columns, without merging the full customer frame twice.
+            original = self.original_df.copy(deep=False)
+            check_duplicate_column_output(original, registry, output_columns,
+                                          suffix, handle_duplicate_column, log)
+            requested = mapping.drop(columns=join_columns)
+            enriched = requested.join(registry.set_index(self.MATCH_COLUMN),
+                                      on=self.MATCH_COLUMN, validate="many_to_one")
+            extra = enriched.drop(columns=[self.MATCH_COLUMN]).reindex(self._row_ids)
+            extra.index = original_index
+            if include_diagnostics:
+                missing = extra[diagnostics[1]].isna()
+                extra.loc[missing, diagnostics[1]] = "missing"
+                extra.loc[missing, diagnostics[3]] = "missing_input"
+            return pd.concat([original, extra], axis=1)
+
+        original = self.original_df.merge(mapping, on=join_columns, how="left", validate="many_to_one")
         original.index = original_index
         if include_diagnostics:
             missing = original[diagnostics[1]].isna()
             original.loc[missing, diagnostics[1]] = "missing"
             original.loc[missing, diagnostics[3]] = "missing_input"
-        output_columns = [c for c in self.OUTPUT_COLUMNS if c in self.istat_registry]
-        registry = self.istat_registry[[self.MATCH_COLUMN] + output_columns].copy()
-
         check_duplicate_column_output(original, registry, output_columns,
                                       suffix, handle_duplicate_column, log)
         if add_missing:

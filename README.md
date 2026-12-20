@@ -1,10 +1,37 @@
 # geo_ita
 
-Python toolkit for Italian geographical data enrichment, quality checks and spatial analysis.
+Match Italian municipalities in customer, supplier and site records. Check
+whether municipality, province and region agree, enrich rows with official
+data and keep uncertain matches available for review.
 
-The library combines official administrative data with methods for resolving inconsistent
-location names, checking geographic hierarchies, enriching tabular datasets and visualising
-territorial information.
+**Python 3.11–3.12 · Offline ISTAT reference · MIT software license**
+
+```python
+import pandas as pd
+from geo_ita.data_enrichment import AddGeographicalInfo
+
+sites = pd.DataFrame({"city": ["Prato", "Milano", "Milano"],
+                      "province": ["PO", "MI", "RM"]})
+matcher = AddGeographicalInfo(sites)
+matcher.set_comuni_tag("city")
+matcher.set_province_tag("province")
+matcher.run_simple_match()
+result = matcher.get_result(include_diagnostics=True)
+print(result[["city", "province", "codice_comune", "match_status"]])
+```
+
+Prato (PO) and Milano (MI) match. Milano (RM) stays unresolved. Duplicate
+customer rows keep their original order and index. Diagnostics are opt-in.
+
+[Install](#installation-and-data) · [API](docs/api.md) · [Examples](#quick-examples)
+
+## Matching performance
+
+A synthetic batch of **1 million rows** with repeated names and provinces took
+**1.73 s** in 0.1.0 versus 3.11 s in 0.1.0rc2. Median of three Linux runs with
+Python 3.12, including the local registry read. The separate pharmacy comparison
+returned identical records and diagnostics across versions.
+[Workloads, limitations and measurements](docs/matching-performance.md).
 
 ## Capabilities
 
@@ -53,11 +80,11 @@ Unresolved records and disagreements require review.
 
 ### Installing the data wheel
 
-Use Python 3.12 and the locally supplied release candidate. In a separate
-directory outside a source checkout, install the downloaded wheel:
+With Python 3.11 or 3.12, open a directory outside the source checkout and
+install the downloaded wheel:
 
 ```bash
-python -m pip install geo_ita-0.1.0rc2-py3-none-any.whl
+python -m pip install geo_ita-0.1.0-py3-none-any.whl
 python -c "from geo_ita.data import get_df_comuni; print(len(get_df_comuni()))"
 ```
 
@@ -223,8 +250,7 @@ See the [public API reference](docs/api.md) and [testing instructions](docs/test
 
 ## License
 
-The previous README and package metadata declared different licenses (MIT and GPLv3).
-The project owner must resolve this discrepancy before a new public distribution.
+The software is distributed under the [MIT License](LICENSE).
 The packaged ISTAT data and the Ministry of the Interior's ANPR historical
 municipality data are attributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 See [sources and transformations](docs/DATA_SOURCES.txt).

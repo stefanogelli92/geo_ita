@@ -1,0 +1,160 @@
+{
+  "0.1.0rc2": [
+    {
+      "case": "pharmacies",
+      "rows": 20784,
+      "distinct": 7259,
+      "matched": 20639,
+      "sha256": "d19710c2ce41ae0769c114d1e94fb08c0f6fcdc32d50fa5d870d878860abc412",
+      "match": 1.93,
+      "output": 0.369,
+      "total": 2.299,
+      "peak_MiB": 484.2
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 2.101,
+      "output": 1.006,
+      "total": 3.108,
+      "peak_MiB": 795.6
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 5.429,
+      "output": 0.207,
+      "total": 5.636,
+      "peak_MiB": 569.0
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 1.875,
+      "output": 0.922,
+      "total": 2.797,
+      "peak_MiB": 794.6
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 4.993,
+      "output": 0.202,
+      "total": 5.194,
+      "peak_MiB": 569.4
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 2.26,
+      "output": 1.137,
+      "total": 3.398,
+      "peak_MiB": 795.8
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 4.982,
+      "output": 0.197,
+      "total": 5.18,
+      "peak_MiB": 569.1
+    }
+  ],
+  "0.1.0": [
+    {
+      "case": "pharmacies",
+      "rows": 20784,
+      "distinct": 7259,
+      "matched": 20639,
+      "sha256": "d19710c2ce41ae0769c114d1e94fb08c0f6fcdc32d50fa5d870d878860abc412",
+      "match": 1.588,
+      "output": 0.113,
+      "total": 1.701,
+      "peak_MiB": 484.4
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 1.284,
+      "output": 0.178,
+      "total": 1.462,
+      "peak_MiB": 680.0
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 2.028,
+      "output": 0.106,
+      "total": 2.134,
+      "peak_MiB": 511.3
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 1.551,
+      "output": 0.207,
+      "total": 1.758,
+      "peak_MiB": 680.5
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 2.094,
+      "output": 0.099,
+      "total": 2.194,
+      "peak_MiB": 511.5
+    },
+    {
+      "case": "repeat",
+      "rows": 1000000,
+      "distinct": 8006,
+      "matched": 982773,
+      "sha256": "d7b76380aa426a589f3cdf8569974d8138d44744df1fdb4f4f2be8d374fa7e66",
+      "match": 1.513,
+      "output": 0.218,
+      "total": 1.732,
+      "peak_MiB": 680.6
+    },
+    {
+      "case": "distinct",
+      "rows": 50000,
+      "distinct": 50000,
+      "matched": 0,
+      "sha256": "dd5b9d0e127111cfcfa7a97f518f2e500d4fb11e219971267f52c0e973038e1b",
+      "match": 2.008,
+      "output": 0.12,
+      "total": 2.127,
+      "peak_MiB": 511.6
+    }
+  ]
+}

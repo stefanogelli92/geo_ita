@@ -48,8 +48,10 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         project = Path(temp)
-        for f in ("setup.py", "pyproject.toml", "MANIFEST.in", "requirements.txt", "README.md"):
+        for f in ("setup.py", "pyproject.toml", "MANIFEST.in", "requirements.txt", "README.md", "LICENSE"):
             shutil.copyfile(ROOT / f, project / f)
+        (project / "docs").mkdir()
+        shutil.copyfile(ROOT / "docs/DATA_SOURCES.txt", project / "docs/DATA_SOURCES.txt")
         package = project / "geo_ita"
         for folder in ("geo_ita", "geo_ita/src"):
             (project / folder).mkdir()
@@ -62,6 +64,8 @@ def main():
         with ZipFile(wheel) as z:
             if z.testzip() or "geo_ita/_snapshot/istat_snapshot.json" not in z.namelist():
                 raise ValueError("Missing or corrupt bundled data")
+            if not any(n.endswith(".dist-info/licenses/LICENSE") for n in z.namelist()):
+                raise ValueError("Missing software license")
             if any(f.endswith((".pkl", ".pbf", ".env")) or "/data_sources/" in f for f in z.namelist()):
                 raise ValueError("Unexpected local file in wheel")
         subprocess.run([sys.executable, "-m", "twine", "check", "--strict", *map(str, artifacts)], check=True)

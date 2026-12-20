@@ -4,7 +4,7 @@ from typing import List, Union
 
 import numpy as np
 import pandas as pd
-import unidecode
+import unicodedata
 from matplotlib.colors import LinearSegmentedColormap
 
 import geo_ita.src.config as cfg
@@ -142,13 +142,20 @@ def test_column_in_dataframe(df: pd.DataFrame, column):
         raise Exception(f"Column {column} not found in DataFrame.")
 
 
+# Explicit spellings for non-decomposing characters in Italian and local names.
+# Preserve the legacy schwa/chi substitutions used by the locality filters.
+_FOLD = str.maketrans({"ß": "ss", "œ": "oe", "æ": "ae", "ø": "o", "ł": "l",
+                       "đ": "d", "ð": "d", "þ": "th", "ı": "i", "ə": "@", "ǝ": "@", "χ": "kh"})
+
+
 def clean_denomination_text_value(value):
-    value = value.lower()  # All strig in lowercase
+    value = unicodedata.normalize("NFC", value).lower()
     value = re.sub(r'[^\w\s]', ' ', value)  # Remove non alphabetic characters
     value = value.strip()
     value = re.sub(r'\s+', ' ', value)
     value = cfg.comuni_exceptions.get(value, value)
-    value = unidecode.unidecode(value)
+    folded = unicodedata.normalize("NFKD", value.translate(_FOLD))
+    value = "".join(c for c in folded if not unicodedata.combining(c))
     value = cfg.comuni_exceptions.get(value, value)
     for k, v in cfg.clear_denomination.items():
         value = value.replace(k, v)

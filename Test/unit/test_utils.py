@@ -41,3 +41,12 @@ def test_check_column():
     check_column(df, "city")
     with pytest.raises(Exception, match="not found"):
         check_column(df, "missing")
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Forlì", "forli"), ("Forli\u0300", "forli"), ("Straße", "strasse"),
+    ("Cœur", "coeur"), ("Bressanone/Brixen", "bressanone brixen"),
+])
+def test_local_name_folding(name, expected):
+    from geo_ita.src.utils import clean_denomination_text_value
+    assert clean_denomination_text_value(name) == expected
