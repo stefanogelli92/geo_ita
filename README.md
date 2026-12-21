@@ -32,9 +32,9 @@ python -m pip install geo-ita
 ```
 
 The examples use pandas. The optional population example also needs a local HDX file. For Polars support in the batch functions, install
-`python -m pip install "geo-ita[polars]"`. The static map examples below use **0.4.0rc3** and the January 2026 ISTAT reference.
+`python -m pip install "geo-ita[polars]"`. The static map examples below use **0.4.0rc4** and the January 2026 ISTAT reference.
 For a local installation of this candidate, open the directory containing the wheel
-and run `python -m pip install ./geo_ita-0.4.0rc3-py3-none-any.whl`.
+and run `python -m pip install ./geo_ita-0.4.0rc4-py3-none-any.whl`.
 Local data updates may change the output.
 
 ## Public data for Italy
@@ -413,6 +413,31 @@ more people live. Both figures use the 2026 boundary. The population
 estimate uses the 2020 grid, separate from the ISTAT registry total.
 See [coverage methods and limitations](docs/coverage.md).
 
+#### Show coverage and overlap
+
+Use the zones from the area calculation above. GeoPandas draws the different coverage classes.
+This map needs no population file. The orange markers are the three sites.
+
+```python
+import matplotlib.pyplot as plt
+import geopandas as gpd
+from matplotlib.patches import Patch
+
+zones = area.geometries
+colors = {"uncovered": "#e0e6ea", "exclusive": "#42b6a6", "overlap": "#143d63"}
+ax = zones.plot(color=zones["zone"].map(colors), figsize=(8, 6))
+points = gpd.GeoSeries(gpd.points_from_xy(sites_bo.lon, sites_bo.lat), crs=4326)
+points.to_crs(zones.crs).plot(ax=ax, color="#f79736", edgecolor="white", markersize=70)
+ax.legend(handles=[Patch(color=c, label=z.title()) for z, c in colors.items()],
+          loc="lower left", frameon=False)
+ax.set_title("Bologna | Service coverage by number of sites")
+ax.set_axis_off()
+plt.savefig("coverage.png", dpi=150, bbox_inches="tight")
+plt.show()
+```
+
+<img src="docs/assets/guide-coverage.png" width="640" alt="Bologna municipality with three service areas, overlap and uncovered land.">
+
 ### Check consistency
 
 A postal code can support a spelling correction or reveal a conflict. The
@@ -447,115 +472,29 @@ and [postal checks](docs/postal-batch.md).
 
 ## Maps and visualisation
 
-A map combines a location with a measure from your table. The measure can be
-orders, annual electricity consumption, average waiting time or another indicator.
-Choose the geographic level, decide how to aggregate observations, then choose
-how to display them. The plotting functions use pandas tables.
+Start with the columns in your table. **Use `plot_map` when you have a geometry column.**
+The administrative functions look up boundaries for you. The point functions can work directly with longitude and latitude.
 
-| What you want to show | Input | Function |
+| Your input | Start here | What happens |
 |---|---|---|
-| An indicator across administrative areas | A name or ISTAT code plus a value | `plot_choropleth_map_comunale`, `plot_choropleth_map_provinciale`, `plot_choropleth_map_regionale` |
-| Two or more indicators on a browser map | An area identifier and several columns | The same three functions with the `_interactive` suffix |
-| Individual locations | Coordinate columns or point geometry | `plot_point_map`, `plot_point_map_interactive` |
-| A numeric column on existing boundaries | A table with polygon geometry | [Labels and thresholds](#label-regions-and-set-thresholds) with `plot_map` |
-| The same indicator over time | Two numeric columns | [Shared scales](#compare-months-on-a-shared-scale) |
-| Sites over a regional indicator | Boundaries and point coordinates | [Combine maps](#add-sites-to-a-regional-map) |
+| Region, province or municipality names or ISTAT codes, plus a measure | [Administrative maps](#map-an-existing-table) | geo_ita matches the identifiers to its local boundaries. |
+| A polygon or multipolygon in each row, plus a measure | [Maps with geometry](#use-a-table-with-geometry) | `plot_map` draws the shapes you provide. |
+| Longitude and latitude, or point geometry | [Site maps](#add-sites-to-a-regional-map) | `plot_point_map` draws sites alone or on an existing map. |
 
 ### Map an existing table
 
-This standalone example starts with one row per region. The four regions
-are the reporting territory, so the map is restricted to that list.
-For your own data change the column names, reporting area and title.
+Suppose you have delivery totals and return rates for five regions. The figures
+are simulated. The same table is used throughout this section. Run the blocks
+in order, or skip the optional examples.
+
+**No geometry column is needed.** The first argument is your table, the second
+identifies the regions and the third supplies their colour. Here the table uses
+ISTAT codes. A column of region names works too. The optional filter limits the
+map to the five reporting regions.
 
 ```python
 import pandas as pd
 from geo_ita.plot import plot_choropleth_map_regionale
-
-sales = pd.DataFrame({
-    "region": ["Toscana", "Umbria", "Marche", "Lazio"],
-    "orders": [3200, 1100, 1800, 5100],
-})
-plot_choropleth_map_regionale(
-    sales, "region", "orders", filter_regione=sales["region"].tolist(),
-    title="Orders by region", fig_size=(6, 5), facecolor=False,
-    print_labels=False, save_path="regional.png", dpi=150,
-)
-```
-
-<img src="docs/assets/guide-regional.png" width="460" alt="Orders across Tuscany, Umbria, Marche and Lazio. Lazio has the most orders.">
-
-The image is saved as `regional.png`. Because the colour scale represents
-total orders, larger markets may dominate. To compare relative performance,
-calculate a rate first. The next example does this with returns.
-
-### Switch indicators in a browser
-
-Pass a dictionary of data columns and display labels. The HTML file includes
-the map, a table and an indicator selector. The return percentage divides
-the number of returned orders by total orders for each region.
-
-```python
-import pandas as pd
-from geo_ita.plot import plot_choropleth_map_regionale_interactive
-
-sales = pd.DataFrame({
-    "region": ["Toscana", "Umbria", "Marche", "Lazio"],
-    "orders": [3200, 1100, 1800, 5100],
-    "returns": [96, 55, 36, 102],
-})
-sales["return_pct"] = 100 * sales["returns"] / sales["orders"]
-plot_choropleth_map_regionale_interactive(
-    sales, "region", {"orders": "Orders", "return_pct": "Returns (%)"},
-    filter_regione=sales["region"].tolist(), title="Central Italy",
-    fig_size=(510, 480), save_path="sales.html", show_plot=False,
-)
-```
-
-Open `sales.html` in a browser. The initial view shows order counts.
-
-<img src="docs/assets/guide-sales.png" width="820" alt="Interactive orders map with region table and selector.">
-
-Choose **Returns (%)**. Umbria has the highest share of returns (5%) even
-though it has the fewest orders. Lazio has the most orders and a 2% return rate.
-
-<img src="docs/assets/guide-sales2.png" width="820" alt="The selector now shows returns as a percentage. Umbria is highest.">
-
-### Compare measures side by side
-
-**0.4.0rc2** · Reuse `areas` from [Compare territories](#compare-territories).
-The plots share boundaries. Each legend has a different unit and scale.
-For the same measure across two periods, use a common scale instead.
-
-```python
-import matplotlib.pyplot as plt
-from geo_ita.plot import plot_map
-
-fig, axes = plt.subplots(1, 2, figsize=(10, 6), layout="constrained")
-plot_map(areas, "deliveries", ax=axes[0], title="Deliveries",
-         legend_label="Deliveries", show_plot=False)
-plot_map(areas, "rate", ax=axes[1], title="Deliveries per capita",
-         legend_label="Deliveries per 100,000 residents", cmap="YlGn", show_plot=False)
-fig.savefig("deliveries.png", dpi=150)
-plt.show()
-```
-
-<img src="docs/assets/guide-orders.png" width="820" alt="Dispatch volumes and dispatches per 100,000 residents by region in Italy.">
-
-The grey areas have no report. A recorded zero stays on the colour scale.
-The older choropleth functions fill absent numeric values with zero by default.
-Use a full boundary table and `plot_map` when zero and missing have different meanings.
-
-### Label regions and set thresholds
-
-**0.4.0rc3** · This example uses simulated delivery and return figures for five regions.
-Replace the monthly table with your own figures, keeping one row per region.
-The inner join intentionally limits the map to the five selected regions.
-
-```python
-import matplotlib.pyplot as plt
-import pandas as pd
-from geo_ita.data import get_df_regioni
-from geo_ita.plot import plot_map, plot_point_map
 
 monthly = pd.DataFrame({
     "codice_regione": [9, 10, 11, 12, 13],
@@ -563,9 +502,91 @@ monthly = pd.DataFrame({
     "February": [1230, 360, 690, 1440, 525],
     "returns": [2.4, 5.0, 3.8, 1.9, 3.1],
 })
+codes = monthly["codice_regione"].tolist()
+plot_choropleth_map_regionale(
+    monthly, "codice_regione", "January", filter_regione=codes,
+    title="January deliveries", fig_size=(6, 5), facecolor=False,
+    save_path="docs/assets/guide-deliveries.png", dpi=150,
+)
+```
+
+<img src="docs/assets/guide-deliveries.png" width="460" alt="January deliveries by region. Lazio has 960 and Umbria has 240.">
+
+For a different level, use `plot_choropleth_map_provinciale` or
+`plot_choropleth_map_comunale` with the corresponding identifier column.
+The filter accepts region names or numeric ISTAT codes. The static functions
+return Matplotlib axes. They accept the same numeric scale and label options
+as `plot_map`, including `labels`, `label_layout`, `breaks`, `vmin` and `vmax`.
+For example, add `labels="{returns:.1f}%"` to show the return rate over each
+region while the colour still represents deliveries.
+
+Administrative maps fill missing numeric values with zero by default.
+Pass `fillna=None` on a static numeric map to show unreported regions in grey.
+
+<details>
+<summary>Optional · Switch between deliveries and returns in a browser</summary>
+
+Reuse `monthly` and `codes` from above. The interactive function also looks
+up the boundaries. The dictionary sets the indicator names shown to the reader.
+
+```python
+from geo_ita.plot import plot_choropleth_map_regionale_interactive
+
+plot_choropleth_map_regionale_interactive(
+    monthly, "codice_regione", {"January": "Deliveries", "returns": "Returns (%)"},
+    filter_regione=codes, title="January", fig_size=(510, 480),
+    save_path="deliveries.html", show_plot=False,
+)
+```
+
+Open `deliveries.html` and select **Returns (%)**. Umbria has the lowest
+delivery volume and the highest return rate (5%).
+
+<img src="docs/assets/guide-selector.png" width="820" alt="Return rate selector and table for the same five regions.">
+
+</details>
+
+### Use a table with geometry
+
+**Use `plot_map` when you already have the polygons to draw.** Each row must
+contain a `geometry` and a numeric value. There is no name lookup or aggregation
+in this function. The shapes can be administrative boundaries or your own service areas.
+
+If your table already has polygons, skip the join. Here we add the shapes
+from `get_df_regioni()` to the same five rows to reuse the same polygons
+across several plots. The registry supplies the polygons directly.
+
+```python
+import matplotlib.pyplot as plt
+from geo_ita.data import get_df_regioni
+from geo_ita.plot import plot_map, plot_point_map
+
 regions = get_df_regioni().merge(monthly, on="codice_regione")
 regions = regions.rename(columns={"denominazione_regione": "region"})
 ```
+
+The inner join keeps the five reported regions. Use `how="left"` in this
+merge to keep every region. Missing values appear in grey and zero stays
+on the colour scale.
+
+### Compare months on a shared scale
+
+Use the same `regions` table. February deliveries increased by 50% in every
+region. Independent automatic scales would assign identical colours to the
+two months. Set the same limits on both axes to make the increase visible.
+
+```python
+fig, axes = plt.subplots(1, 2, figsize=(11, 6), layout="constrained")
+for ax, month in zip(axes, ["January", "February"]):
+    plot_map(regions, month, ax=ax, title=month, labels=True,
+             vmin=0, vmax=1500, legend_label="Deliveries", show_plot=False)
+plt.show()
+```
+
+<img src="docs/assets/guide-months.png" width="820" alt="The same colour scale shows Lazio increasing from 960 deliveries to 1,440.">
+
+<details>
+<summary>Optional · Label regions with another column and set thresholds</summary>
 
 For a single map, call `plot_map(regions, "January", labels=True)` to print the
 delivery count inside each region. Pass `labels=["region", "January"]` for two
@@ -587,21 +608,7 @@ plt.show()
 
 <img src="docs/assets/guide-labels.png" width="820" alt="Umbria has 240 deliveries and a 5 percent return rate, the only rate in the highest band.">
 
-### Compare months on a shared scale
-
-Use the same `regions` table. February deliveries increased by 50% in every
-region. Independent automatic scales would assign identical colours to the
-two months. Set the same limits on both axes to make the increase visible.
-
-```python
-fig, axes = plt.subplots(1, 2, figsize=(11, 6), layout="constrained")
-for ax, month in zip(axes, ["January", "February"]):
-    plot_map(regions, month, ax=ax, title=month, labels=True,
-             vmin=0, vmax=1500, legend_label="Deliveries", show_plot=False)
-plt.show()
-```
-
-<img src="docs/assets/guide-months.png" width="820" alt="The same colour scale shows Lazio increasing from 960 deliveries to 1,440.">
+</details>
 
 ### Add sites to a regional map
 
@@ -626,55 +633,24 @@ plt.show()
 
 <img src="docs/assets/guide-overlay.png" width="465" alt="Five sites sized by staff count over regional January deliveries. Site D has 80 staff.">
 
-To plot just the sites, omit `ax` and `overlay` from the point call.
-For dense maps, label a subset or reduce `label_size`. Labels can overlap.
-Run `python -m examples.map_layers` from the repository root to regenerate
-all three figures. See [map options](docs/maps.md#draw-on-existing-boundaries).
+To draw sites alone, use the same point call without `ax` or `overlay`.
+To overlay them, keep the axes returned by `plot_map`. The point layer
+uses the coordinate system of the underlying geometry. The axes retain
+their original extent.
 
-### Show coverage and overlap
+### Keep labels readable
 
-Use the geometry returned by the [area calculation](#compare-area-and-population).
-This map needs no population file. The orange markers are the three sites.
+With labels enabled, static maps use `label_layout="move"` by default.
+They keep the initial placement where possible, then try nearby positions
+and draw short leader lines. When space runs out, only the text is hidden.
+The sites and underlying data stay in place.
 
-```python
-import matplotlib.pyplot as plt
-import geopandas as gpd
-from matplotlib.patches import Patch
-
-zones = area.geometries
-colors = {"uncovered": "#e0e6ea", "exclusive": "#42b6a6", "overlap": "#143d63"}
-ax = zones.plot(color=zones["zone"].map(colors), figsize=(8, 6))
-points = gpd.GeoSeries(gpd.points_from_xy(sites_bo.lon, sites_bo.lat), crs=4326)
-points.to_crs(zones.crs).plot(ax=ax, color="#f79736", edgecolor="white", markersize=70)
-ax.legend(handles=[Patch(color=c, label=z.title()) for z, c in colors.items()],
-          loc="lower left", frameon=False)
-ax.set_title("Bologna | Service coverage by number of sites")
-ax.set_axis_off()
-plt.savefig("coverage.png", dpi=150, bbox_inches="tight")
-plt.show()
-```
-
-<img src="docs/assets/guide-coverage.png" width="640" alt="Bologna municipality with three service areas, overlap and uncovered land.">
-
-### Plot individual locations
-
-Reuse `sites` from [Locate and group points](#locate-and-group-points).
-Here the locations span Milan, Rome and Naples.
-
-```python
-from geo_ita.plot import plot_point_map
-
-plot_point_map(sites, longitude_column="lon", latitude_column="lat",
-               marker_size=45, color="teal",
-               title="Service sites", save_path="facilities.png", dpi=150)
-```
-
-<img src="docs/assets/guide-facilities.png" width="390" alt="Service sites across Italy.">
-
-The four sites appear as three visible positions at this scale. Sites A and B
-are close enough for their markers to overlap. For inspection at street scale,
-use the interactive point map and zoom in. For display settings and aggregation
-rules see the [map reference](docs/maps.md).
+Pass `label_priority="staff"` in the point call above to place the largest
+sites first. Use `label_layout="auto"` to try the margins as well. Choose
+`"fixed"` for the original positions. Resizing the figure or saving it
+recalculates the layout. View the [illustrated comparison](docs/maps.md#label-placement)
+for dense maps and see [coverage and overlap](#show-coverage-and-overlap)
+for another use of polygons.
 
 ---
 

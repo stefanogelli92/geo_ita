@@ -1,7 +1,17 @@
 # Map reference
 
 See the [illustrated examples](../README.md#maps-and-visualisation) for
-complete scripts, tables, static plots and two views of the interactive map.
+complete scripts, tables, static plots and an interactive selector.
+
+## Choose the input
+
+Use an administrative function to look up polygons from names or ISTAT codes.
+Use `plot_map` when the polygons are already in your table. Both return axes
+that you can pass to `plot_point_map(..., ax=ax, overlay=True)`.
+The static numeric functions share scales and labels. Administrative maps
+also retain `print_labels`, `labels_size`, `min_value`, `max_value` and
+`color_scale`. Explicit `labels`, `label_size`, `vmin`, `vmax` and `cmap`
+take precedence. The interactive functions keep their existing API.
 
 ## Choose a geographic level
 
@@ -24,8 +34,7 @@ Choose a filter level supported by the selected boundaries.
   preserve geometry with `aggregate_function="sum"`. For ratios, sum
   the numerator and denominator separately before dividing.
 - Choose how missing reports should appear. Traditional choropleths use
-  zero for absent numeric values by default. In 0.4.0rc2, join the data to
-  your boundary table and use `plot_map` to show missing areas in grey.
+  zero for absent numeric values by default. Use `fillna=None` for grey missing areas on static numeric maps.
 - For comparable static choropleths, set the same `min_value`, `max_value`
   and `color_scale`. Separate scales can obscure differences between years.
 
@@ -48,8 +57,7 @@ observations are grey and have no label. Zero is a valid observation.
 
 Use `save_path` for an image and `show_plot=False` for batch exports.
 Polygon labels use the largest part of each geometry. Large layers use an
-interior representative point for speed. Label placement does not resolve
-collisions. For many areas, provide a column with empty strings for labels to omit.
+interior representative point for speed. Use a column with empty strings to skip selected labels.
 
 ## Map points
 
@@ -62,7 +70,7 @@ has no marker area. The scale is relative to the filtered dataset.
 The same label options apply. `labels=True` uses the size column first,
 then the colour column. Otherwise specify a field or template.
 
-For an overlay, pass `ax` returned by `plot_map` and `overlay=True`.
+For an overlay, pass `ax` returned by a static polygon map and `overlay=True`.
 The base layer needs a known CRS. For untagged polygons, supply the true
 source CRS via `plot_map(..., crs="EPSG:32632")` if they use that projection.
 The points are transformed into that CRS and the axes retain their extent.
@@ -71,6 +79,67 @@ Filter points first if necessary. See the [worked example](../README.md#add-site
 
 For an interactive map, `plot_point_map_interactive` supports `info_dict`
 and an optional table. The new options apply to static maps only.
+
+## Label placement
+
+The following example uses simulated orders in Lombardy. Both images use
+the same points, labels, priority and extent. The first keeps all labels
+in place. The second moves the text and adds leader lines.
+
+```python
+import pandas as pd
+import matplotlib.pyplot as plt
+from geo_ita.plot import plot_point_map
+
+sites = pd.DataFrame({
+    "lon": [9.07,9.12,9.18,9.20,9.24,9.27,9.31,9.34,9.40,9.47,9.53,9.67],
+    "lat": [45.51,45.46,45.52,45.47,45.50,45.43,45.49,45.56,45.54,45.44,45.57,45.69],
+    "site": list("ABCDEFGHIJKL"),
+    "orders": [82,55,96,39,73,28,40,61,23,63,46,87],
+})
+for mode in ["fixed", "move"]:
+    fig, ax = plt.subplots(figsize=(8, 6), dpi=110)
+    fig.subplots_adjust(left=.03, right=.97, top=.97, bottom=.08)
+    plot_point_map(sites, longitude_column="lon", latitude_column="lat",
+                   filter_regione="Lombardia", color="#006c76", marker_size=55,
+                   labels="Site {site} · {orders}", label_priority="orders",
+                   label_layout=mode, ax=ax, show_plot=False)
+    fig.savefig(f"docs/assets/guide-{mode}.png")
+    plt.show()
+    plt.close(fig)
+```
+
+| Fixed | Move |
+|---|---|
+| <img src="assets/guide-fixed.png" width="430" alt="Site labels overlap near Milan."> | <img src="assets/guide-move.png" width="430" alt="Nearby sites with separate text and leader lines."> |
+
+| `label_layout` | Rule |
+|---|---|
+| `"move"` (default) | Try the initial position and nearby alternatives. |
+| `"auto"` | Try local moves, then lanes at the edges of the axes. |
+| `"outside"` | Use edge lanes only, inside the existing axes. |
+| `"hide"` | Keep only labels that fit in their initial positions. |
+| `"fixed"` | Keep the original text positions even if labels overlap. |
+
+The default for **enabling** labels is unchanged. Set `labels=True` or supply
+a field or template on point maps and `plot_map`. Administrative functions
+retain the original implicit positive-value labels. Use `labels=True` explicitly
+to include zero and negative values. Aggregate additional label fields yourself
+when several rows refer to the same area.
+
+`label_priority` is an optional numeric column. Larger values go first, ties
+follow drawing order and missing priorities go last. Fixed labels take precedence.
+The shared layout considers geo_ita labels on the same axes, markers from the
+point layer and legends. If no placement fits, the label is omitted. The feature
+remains visible. After `ax.figure.canvas.draw()`, inspect `ax.texts` and
+`text.get_visible()` to audit which labels were drawn.
+
+Placement uses the actual renderer at draw time. Font metrics, output format
+and figure dimensions affect the result. It cannot guarantee that leader lines
+never intersect. Above 400 labels, the search checks fewer offsets and skips
+line intersection tests. For thousands of locations, label a subset, zoom in
+or use the interactive point map. Run `python -m examples.label_layout`
+to reproduce these images.
 
 ## Sharing
 

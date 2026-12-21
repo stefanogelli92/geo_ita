@@ -52,7 +52,7 @@ def plot_choropleth_map_regionale(
     regione_column: str,
     color_column: str,
     **kwargs,
-):
+) -> Optional[Axes]:
     """
     Wrapper for regioni choropleth map plotting.
 
@@ -63,9 +63,9 @@ def plot_choropleth_map_regionale(
         kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-        None
+        Matplotlib axes for additional layers.
     """
-    _create_choropleth_map(df, regione_column, color_column, GeoLevel.REGIONE, interactive=False, **kwargs)
+    return _create_choropleth_map(df, regione_column, color_column, GeoLevel.REGIONE, interactive=False, **kwargs)
 
 
 @validate
@@ -74,7 +74,7 @@ def plot_choropleth_map_provinciale(
     provincia_column: str,
     color_column: str,
     **kwargs,
-):
+) -> Optional[Axes]:
     """
     Wrapper for province choropleth map plotting.
 
@@ -85,9 +85,9 @@ def plot_choropleth_map_provinciale(
        kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-       None
+       Matplotlib axes for additional layers.
     """
-    _create_choropleth_map(df, provincia_column, color_column, GeoLevel.PROVINCIA, interactive=False, **kwargs)
+    return _create_choropleth_map(df, provincia_column, color_column, GeoLevel.PROVINCIA, interactive=False, **kwargs)
 
 
 @validate
@@ -96,7 +96,7 @@ def plot_choropleth_map_comunale(
     comune_column: str,
     color_column: str,
     **kwargs
-):
+) -> Optional[Axes]:
     """
     Wrapper for comuni choropleth map plotting.
 
@@ -107,9 +107,9 @@ def plot_choropleth_map_comunale(
       kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-      None
+      Matplotlib axes for additional layers.
     """
-    _create_choropleth_map(df, comune_column, color_column, GeoLevel.COMUNE, interactive=False, **kwargs)
+    return _create_choropleth_map(df, comune_column, color_column, GeoLevel.COMUNE, interactive=False, **kwargs)
 
 
 @validate
@@ -229,10 +229,25 @@ def _create_choropleth_map(
     col_list.append(geo_column)
 
     # Aggregate observations first so geometry and parent boundaries survive.
-    df = df[col_list]
+    # Preserve user fields used by templates and priority on one-row-per-area inputs.
+    extra = []
+    if not interactive:
+        from string import Formatter
+        spec = kwargs.get("labels")
+        if isinstance(spec, str):
+            extra = ([name for _, name, _, _ in Formatter().parse(spec) if name]
+                     if "{" in spec else [spec])
+        elif isinstance(spec, list):
+            extra = list(spec)
+        if kwargs.get("label_priority") is not None:
+            extra.append(kwargs["label_priority"])
+        extra = [c for c in dict.fromkeys(extra) if c in df and c not in col_list and c not in shape]
+    df = df[col_list + extra]
     if df[geo_column].duplicated().any():
         if aggregate_function is None:
             raise ValueError("Multiple observations per area. Set aggregate_function or group first.")
+        if extra:
+            raise ValueError("Aggregate additional label and priority columns before mapping repeated areas.")
         functions = aggregate_function if isinstance(aggregate_function, list) else [aggregate_function] * len(color_columns)
         if len(functions) != len(color_columns):
             raise ValueError("Provide one aggregation per colour column.")
@@ -240,7 +255,8 @@ def _create_choropleth_map(
 
     df = shape.merge(df, how="left", on=geo_column, suffixes=["_new", ""])
     for col in color_columns:
-        df[col] = df[col].fillna(fillna if is_numeric_dtype(df[col]) else "NaN")
+        if fillna is not None or not is_numeric_dtype(df[col]):
+            df[col] = df[col].fillna(fillna if is_numeric_dtype(df[col]) else "NaN")
 
     df = gpd.GeoDataFrame(df, geometry="geometry")
 
@@ -284,7 +300,8 @@ def _filter_data(shape, filter_list, filter_level):
         code_filter = infer_geographical_category(filter_list)
         tag_filter = get_tag_registry(code_filter, filter_level)
         if code_filter == CodeLevel.CODE:
-            filter_list = [int(x) for x in filter_list]
+            codes = pd.to_numeric(pd.Series(filter_list), errors="coerce").dropna()
+            return shape[pd.to_numeric(shape[tag_filter], errors="coerce").isin(codes)]
         elif code_filter == CodeLevel.SIGLA:
             filter_list = [x.lower() for x in filter_list]
         else:
@@ -351,6 +368,8 @@ def _plot_choropleth_map(
     save_path: Union[str, Path] = None,
     show_plot: bool = True,
     dpi: int = 100,
+    *, labels=None, label_layout="move", label_priority=None, label_box=False,
+    label_size=None, cmap=None, breaks=None, vmin=None, vmax=None, legend_label=None,
 ):
     """
     Plots a choropleth map with the specified parameters.
@@ -393,70 +412,46 @@ def _plot_choropleth_map(
             ax.set_title(title, fontsize=title_size)
     ax.axis('off')
 
+    ax._geo_ita_crs = df.crs or cfg.SHAPE_CRS
+    size = label_size or labels_size or 11
     if is_numeric_dtype(df[color_column]):
-        if min_value is None:
-            min_value = df[color_column].min()
-        if max_value is None:
-            max_value = df[color_column].max()
-        cmap = _linear_colormap(color_name2=color_scale)
-        sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(vmin=min_value, vmax=max_value))
-        sm._A = []
-        df.plot(color_column, cmap=cmap, vmin=min_value, vmax=max_value, linewidth=line_width, edgecolor='0.8', ax=ax)
-        if show_colorbar:
-            fmt = lambda x, pos: label_format_tot(x)
-            cbar = plt.colorbar(sm, format=FuncFormatter(fmt), ax=ax)
-            cbar.ax.tick_params(labelsize=10)
+        df = df.copy()
+        df[color_column] = df[color_column].astype(float).replace([np.inf, -np.inf], np.nan)
+        if df[color_column].isna().all():
+            raise ValueError("No finite values for the selected areas.")
+        texts = None
+        if labels is None and print_labels:
+            # Preserve the original implicit positive-only, formatted labels.
+            texts = [label_format_tot(v) if v > 0 else "" for v in df[color_column]]
+        _draw_numeric(ax, df, color_column, cmap or _linear_colormap(color_name2=color_scale),
+                      breaks, min_value if vmin is None else vmin,
+                      max_value if vmax is None else vmax, legend_label,
+                      labels, label_box, size, label_layout, label_priority, width=line_width,
+                      show_colorbar=show_colorbar, formatter=label_format_tot, texts=texts)
     else:
-        color_map = df[color_column].value_counts(dropna=False).reset_index()
-        if color_map.shape[0] <= 10:
-            cmap = get_cmap('tab10')
-        else:
-            cmap = get_cmap('tab20')
-        color_map["color"] = None
-        for i in range(color_map.shape[0]):
-            color_map.iat[i, 2] = cmap(i % 10)
-        df["color"] = df[color_column].map(color_map.set_index("index")["color"])
-        legend_elements = [Patch(facecolor=row.color, label=row["index"]) for index, row in color_map.iterrows()]
-        df.plot(color_column, linewidth=line_width, edgecolor='0.8', ax=ax, color=df["color"].values)
-        ax.legend(title=value_tag, handles=legend_elements, bbox_to_anchor=(1.02, 1), loc='upper left')
+        categories = list(pd.unique(df[color_column]))
+        palette = get_cmap(cmap or ("tab10" if len(categories) <= 10 else "tab20"))
+        colors = {key: palette(i % palette.N) for i, key in enumerate(categories)}
+        df.plot(linewidth=line_width, edgecolor="0.8", ax=ax,
+                color=[colors[v] for v in df[color_column]])
+        ax.legend(title=legend_label or value_tag, handles=[
+            Patch(facecolor=color, label=key) for key, color in colors.items()],
+            bbox_to_anchor=(1.02, 1), loc="upper left")
+        texts = label_texts(df, print_labels if labels is None else labels, color_column)
+        annotate(ax, df, texts, label_box, size, values=pd.Categorical(df[color_column], categories=categories).codes % palette.N,
+                 artist=plt.cm.ScalarMappable(norm=plt.Normalize(0, max(1,palette.N-1)), cmap=palette),
+                 layout=label_layout, priority=label_priority)
 
     edgecolor = "0.6"
     for shape, lw, _ in boundary_list:
         shape.plot(facecolor="none", linewidth=lw, edgecolor=edgecolor, ax=ax)
         edgecolor = "0.4"
 
-    if print_labels:
-        _add_labels_on_plot(df, color_column, ax, label_format_tot, labels_size=labels_size)
-
-    if fig is not None:
-        if save_path is not None:
-            fig.savefig(save_path, bbox_inches='tight', dpi=dpi)
-        if show_plot:
-            plt.show()
-    # return fig
-    return fig, ax
-
-
-def _add_labels_on_plot(df, value_column, ax, label_format, labels_size):
-    labels_size = labels_size or 'large'
-    if is_numeric_dtype(df[value_column]):
-        total = df[value_column].sum()
-        max_value = df[value_column].max()
-        min_value = df[value_column].min()
-        df["tx_color"] = np.where(df[value_column] > ((max_value + min_value) / 2), "white", "black")
-        if cfg.TAG_REGIONE in df.columns:
-            df.loc[df[cfg.TAG_REGIONE].isin(["Calabria", "Liguria"]), "tx_color"] = "black"
-        for idx, row in df.iterrows():
-            if row[value_column] > 0:
-                text = label_format(row[value_column])
-                ax.annotate(text, xy=(row['center_x'], row['center_y']), ha='center', va="center", fontsize=labels_size,
-                            color=row["tx_color"], wrap=True)
-    else:
-        for idx, row in df.iterrows():
-            ax.annotate(text=row[value_column],
-                        xy=(row['center_x'], row['center_y']),
-                        ha='center', va="center",
-                        color='black', wrap=True, fontsize=labels_size)
+    if save_path is not None:
+        ax.figure.savefig(save_path, bbox_inches="tight", dpi=dpi)
+    if fig is not None and show_plot:
+        plt.show()
+    return ax
 
 
 simplify_values = {GeoLevel.REGIONE: 500,
@@ -734,6 +729,8 @@ def plot_point_map(
     labels=False,
     label_box: bool = False,
     label_size: Union[int, float] = 11,
+    label_layout: str = "move",
+    label_priority: Optional[str] = None,
     overlay: bool = False
 ) -> Axes:
     """
@@ -741,6 +738,7 @@ def plot_point_map(
 
     size_column scales marker area proportionally. labels accepts a column,
     a list or a format template. label_box adds a white background.
+    label_layout defaults to move. label_priority names a numeric column.
     overlay keeps the existing extent and reprojects points to the map CRS.
 
     Args:
@@ -829,7 +827,8 @@ def plot_point_map(
                    for v, area in ticks]
         ax.legend(handles=handles, title=size_column, loc="upper left" if old_legend else "lower left",
                   frameon=False, labelspacing=1.5)
-    annotate(ax, df, texts, label_box, label_size, sizes=sizes)
+    annotate(ax, df, texts, label_box, label_size, sizes=sizes,
+             layout=label_layout, priority=label_priority)
     if overlay:
         ax.set_xlim(limits[0])
         ax.set_ylim(limits[1])
@@ -1216,10 +1215,12 @@ def _plot_density(df, ax, color_tag, color, bw_method, log_scale, shape):
 
 def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
              save_path=None, show_plot=True, ax=None, labels=False, label_box=False,
-             breaks=None, vmin=None, vmax=None, crs=None, label_size=11):
+             breaks=None, vmin=None, vmax=None, crs=None, label_size=11,
+             label_layout="move", label_priority=None):
     """Draw a numeric column from a registry or another polygon frame, offline.
 
-    Use labels=True, a column, a list or a template such as "{name}\n{rate:.1f}%".
+    Use labels=True, a column, a list or a template such as "{name}\\n{rate:.1f}%".
+    label_layout defaults to move. A larger label_priority value wins.
     label_box adds a white background. Use breaks for discrete bands or
     vmin and vmax for a continuous scale. crs declares untagged geometries.
     Returns the Matplotlib axes. Missing observations use grey, independently
@@ -1241,8 +1242,24 @@ def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
     if crs is not None:
         data = data.set_crs(crs)
     ax._geo_ita_crs = data.crs
+    _draw_numeric(ax, data, column, cmap, breaks, vmin, vmax, legend_label,
+                  labels, label_box, label_size, label_layout, label_priority)
+    if title:
+        ax.set_title(title, fontsize=16, color="#183449", weight="bold", pad=12)
+    if save_path is not None:
+        ax.figure.savefig(save_path, bbox_inches="tight", dpi=160)
+    if show_plot:
+        plt.show()
+    return ax
+
+
+
+def _draw_numeric(ax, data, column, cmap, breaks, vmin, vmax, legend_label,
+                  labels, label_box, label_size, label_layout, label_priority,
+                  *, width=.55, show_colorbar=True, formatter=None, texts=None):
+    """Common scale, legend and annotation path for numeric polygon maps."""
     values = data[column]
-    texts = label_texts(data, labels, column)
+    texts = label_texts(data, labels, column) if texts is None else texts
     handles = []
     title_key = legend_label or column.replace("_", " ").capitalize()
     if breaks is not None:
@@ -1255,25 +1272,26 @@ def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
         high = values.max() if vmax is None else vmax
         if not np.isfinite([low, high]).all() or ((vmin is not None or vmax is not None) and low >= high):
             raise ValueError("Provide finite limits with vmin < vmax.")
-        options = dict(vmin=vmin, vmax=vmax, legend=True,
+        options = dict(vmin=vmin, vmax=vmax, legend=show_colorbar,
                        legend_kwds={"orientation": "horizontal", "shrink": .78, "pad": .025,
                                     "label": title_key})
+    if not show_colorbar:
+        options.pop("legend_kwds", None)
+    if formatter and show_colorbar and breaks is None:
+        options["legend_kwds"] = {"format": FuncFormatter(lambda x, pos: formatter(x)),
+                                  "label": legend_label or ""}
     first = len(ax.collections)
-    data.plot(column=column, ax=ax, cmap=cmap, linewidth=0.55, edgecolor="#748792",
+    data.plot(column=column, ax=ax, cmap=cmap, linewidth=width, edgecolor="#748792",
               missing_kwds={"color": "#d9dce1"}, **options)
-    annotate(ax, data, texts, label_box, label_size, values=values.to_numpy(), artist=ax.collections[first])
+    annotate(ax, data, texts, label_box, label_size, values=values.to_numpy(), artist=ax.collections[first],
+             layout=label_layout, priority=label_priority)
     ax.set_axis_off()
-    if title:
-        ax.set_title(title, fontsize=16, color="#183449", weight="bold", pad=12)
     if data[column].isna().any():
         handles.append(Patch(facecolor="#d9dce1", label="No data"))
+    if not show_colorbar:
+        return
     if breaks is not None:
         ax.legend(handles=handles, title=title_key, loc="upper center", bbox_to_anchor=(.5, 0),
                   ncol=min(4, len(handles)), frameon=False)
     elif handles:
         ax.legend(handles=handles, loc="lower left", frameon=False)
-    if save_path is not None:
-        ax.figure.savefig(save_path, bbox_inches="tight", dpi=160)
-    if show_plot:
-        plt.show()
-    return ax

@@ -86,14 +86,16 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 
 ## `geo_ita.plot`
 
-- `plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu", save_path=None, show_plot=True, ax=None, labels=False, label_box=False, breaks=None, vmin=None, vmax=None, crs=None, label_size=11)` returns a Matplotlib Axes. See [map examples](maps.md).
+All static polygon and point functions accept `label_layout` and `label_priority`. See [placement options](maps.md#label-placement). Static administrative maps return Matplotlib axes.
+
+- `plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu", save_path=None, show_plot=True, ax=None, labels=False, label_box=False, breaks=None, vmin=None, vmax=None, crs=None, label_size=11, label_layout="move", label_priority=None)` returns a Matplotlib Axes. See [map examples](maps.md).
 - `plot_choropleth_map_regionale(df: pd.DataFrame, regione_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_provinciale(df: pd.DataFrame, provincia_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_comunale(df: pd.DataFrame, comune_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_comunale_interactive(df: pd.DataFrame, comune_column: str, color_columns: Union[str, list, dict], **kwargs)`
 - `plot_choropleth_map_provinciale_interactive(df: pd.DataFrame, provincia_column: str, color_columns: Union[str, list, dict], **kwargs)`
 - `plot_choropleth_map_regionale_interactive(df: pd.DataFrame, regione_column: str, color_columns: Union[str, list, dict], **kwargs)`
-- `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=False, show_plot: bool=True, dpi: int=100, *, size_column=None, labels=False, label_box=False, label_size=11, overlay=False)`
+- `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=False, show_plot: bool=True, dpi: int=100, *, size_column=None, labels=False, label_box=False, label_size=11, label_layout="move", label_priority=None, overlay=False)`
 - `plot_point_map_interactive(df0: pd.DataFrame, latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: str=None, info_dict: Dict[str, str]=None, title: str=None, table: bool=True, width: int=1500, height: int=800, save_path: Union[str, Path]=None, show_plot: bool=True, add_map_background: bool=False)`
 
 ## Distance semantics

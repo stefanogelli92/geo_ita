@@ -1,5 +1,6 @@
 """Shared helpers for Matplotlib maps."""
 from string import Formatter
+from geo_ita.src._label_layout import register
 
 import numpy as np
 import pandas as pd
@@ -31,9 +32,11 @@ def label_texts(data, labels, default):
             for values in data[cols].itertuples(index=False, name=None)]
 
 
-def annotate(ax, data, texts, boxed, font_size, *, values=None, sizes=None, artist=None):
+def annotate(ax, data, texts, boxed, font_size, *, values=None, sizes=None, artist=None,
+             layout="move", priority=None):
+    entries = []
     if texts is None:
-        return
+        return register(ax, entries, data, layout, priority, sizes)
     box = dict(boxstyle="round,pad=.23", fc="white", ec="none", alpha=.94) if boxed else None
     for i, (geom, text) in enumerate(zip(data.geometry, texts)):
         if not text or geom is None or geom.is_empty:
@@ -52,13 +55,18 @@ def annotate(ax, data, texts, boxed, font_size, *, values=None, sizes=None, arti
             linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055)**2.4)
             if not boxed and linear @ [.2126, .7152, .0722] <= .179:
                 color = "white"
+            if not boxed and layout != "fixed":
+                halo = [patheffects.withStroke(linewidth=2.2, foreground=(
+                    "#19364b" if color == "white" else "white"))]
         else:
             pt, align, offset = geom, "bottom", np.sqrt(sizes[i])/2 + 3
             if not boxed:
                 halo = [patheffects.withStroke(linewidth=2.5, foreground="white")]
-        ax.annotate(text, (pt.x, pt.y), xytext=(0, offset), textcoords="offset points",
+        t = ax.annotate(text, (pt.x, pt.y), xytext=(0, offset), textcoords="offset points",
                     ha="center", va=align, color=color, weight="bold", fontsize=font_size,
                     bbox=box, path_effects=halo, zorder=8)
+        entries.append((i, t))
+    register(ax, entries, data, layout, priority, sizes)
 
 
 def classified(values, breaks, cmap):
