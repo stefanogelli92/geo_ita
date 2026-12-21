@@ -32,10 +32,9 @@ python -m pip install geo-ita
 ```
 
 The examples use pandas. The optional population example also needs a local HDX file. For Polars support in the batch functions, install
-`python -m pip install "geo-ita[polars]"`. The examples were run with **0.4.0rc2**
-and the January 2026 ISTAT reference. Features marked **0.4.0rc2** require
-the candidate wheel or its sources. From the directory containing the downloaded
-wheel, run `python -m pip install ./geo_ita-0.4.0rc2-py3-none-any.whl`.
+`python -m pip install "geo-ita[polars]"`. The static map examples below use **0.4.0rc3** and the January 2026 ISTAT reference.
+For a local installation of this candidate, open the directory containing the wheel
+and run `python -m pip install ./geo_ita-0.4.0rc3-py3-none-any.whl`.
 Local data updates may change the output.
 
 ## Public data for Italy
@@ -458,7 +457,9 @@ how to display them. The plotting functions use pandas tables.
 | An indicator across administrative areas | A name or ISTAT code plus a value | `plot_choropleth_map_comunale`, `plot_choropleth_map_provinciale`, `plot_choropleth_map_regionale` |
 | Two or more indicators on a browser map | An area identifier and several columns | The same three functions with the `_interactive` suffix |
 | Individual locations | Coordinate columns or point geometry | `plot_point_map`, `plot_point_map_interactive` |
-| A numeric column on existing boundaries, with control over layout | A table with polygon geometry | `plot_map` (**0.4.0rc2**) |
+| A numeric column on existing boundaries | A table with polygon geometry | [Labels and thresholds](#label-regions-and-set-thresholds) with `plot_map` |
+| The same indicator over time | Two numeric columns | [Shared scales](#compare-months-on-a-shared-scale) |
+| Sites over a regional indicator | Boundaries and point coordinates | [Combine maps](#add-sites-to-a-regional-map) |
 
 ### Map an existing table
 
@@ -543,6 +544,92 @@ plt.show()
 The grey areas have no report. A recorded zero stays on the colour scale.
 The older choropleth functions fill absent numeric values with zero by default.
 Use a full boundary table and `plot_map` when zero and missing have different meanings.
+
+### Label regions and set thresholds
+
+**0.4.0rc3** · This example uses simulated delivery and return figures for five regions.
+Replace the monthly table with your own figures, keeping one row per region.
+The inner join intentionally limits the map to the five selected regions.
+
+```python
+import matplotlib.pyplot as plt
+import pandas as pd
+from geo_ita.data import get_df_regioni
+from geo_ita.plot import plot_map, plot_point_map
+
+monthly = pd.DataFrame({
+    "codice_regione": [9, 10, 11, 12, 13],
+    "January": [820, 240, 460, 960, 350],
+    "February": [1230, 360, 690, 1440, 525],
+    "returns": [2.4, 5.0, 3.8, 1.9, 3.1],
+})
+regions = get_df_regioni().merge(monthly, on="codice_regione")
+regions = regions.rename(columns={"denominazione_regione": "region"})
+```
+
+For a single map, call `plot_map(regions, "January", labels=True)` to print the
+delivery count inside each region. Pass `labels=["region", "January"]` for two
+lines. A template lets the text describe a different measure from the colour.
+
+On the left, colour shows delivery volume and labels show return rates.
+On the right, the same percentages determine the colour bands. A rate of
+exactly 3% enters the middle band and 4% enters the highest band.
+
+```python
+fig, axes = plt.subplots(1, 2, figsize=(11, 6), layout="constrained")
+plot_map(regions, "January", ax=axes[0], title="January deliveries and return rate",
+         legend_label="Deliveries", labels="{region}\n{returns:.1f}%", show_plot=False)
+plot_map(regions, "returns", ax=axes[1], title="Return rate",
+         breaks=[3, 4], labels="{returns:.1f}%", label_box=True,
+         legend_label="Returns (%)", show_plot=False)
+plt.show()
+```
+
+<img src="docs/assets/guide-labels.png" width="820" alt="Umbria has 240 deliveries and a 5 percent return rate, the only rate in the highest band.">
+
+### Compare months on a shared scale
+
+Use the same `regions` table. February deliveries increased by 50% in every
+region. Independent automatic scales would assign identical colours to the
+two months. Set the same limits on both axes to make the increase visible.
+
+```python
+fig, axes = plt.subplots(1, 2, figsize=(11, 6), layout="constrained")
+for ax, month in zip(axes, ["January", "February"]):
+    plot_map(regions, month, ax=ax, title=month, labels=True,
+             vmin=0, vmax=1500, legend_label="Deliveries", show_plot=False)
+plt.show()
+```
+
+<img src="docs/assets/guide-months.png" width="820" alt="The same colour scale shows Lazio increasing from 960 deliveries to 1,440.">
+
+### Add sites to a regional map
+
+Reuse `regions` and the imports above. Each row below represents a simulated
+site. Circle area scales with staff count. Regional colour represents all
+January deliveries. Pass the axes from the first call to the second one.
+
+```python
+hubs = pd.DataFrame({
+    "site": list("ABCDE"),
+    "lon": [11.25, 12.39, 13.52, 12.49, 14.21],
+    "lat": [43.77, 43.11, 43.62, 41.90, 42.46],
+    "staff": [40, 10, 20, 80, 20],
+})
+ax = plot_map(regions, "January", title="January deliveries and staff by site",
+              legend_label="Deliveries", show_plot=False)
+plot_point_map(hubs, longitude_column="lon", latitude_column="lat",
+               size_column="staff", labels="{site} · {staff}", color="#df5b29",
+               ax=ax, overlay=True, show_plot=False)
+plt.show()
+```
+
+<img src="docs/assets/guide-overlay.png" width="465" alt="Five sites sized by staff count over regional January deliveries. Site D has 80 staff.">
+
+To plot just the sites, omit `ax` and `overlay` from the point call.
+For dense maps, label a subset or reduce `label_size`. Labels can overlap.
+Run `python -m examples.map_layers` from the repository root to regenerate
+all three figures. See [map options](docs/maps.md#draw-on-existing-boundaries).
 
 ### Show coverage and overlap
 

@@ -31,18 +31,46 @@ Choose a filter level supported by the selected boundaries.
 
 ## Draw on existing boundaries
 
-`plot_map` in 0.4.0rc2 expects polygons and a numeric column. It returns
-Matplotlib axes and accepts `ax` for a custom layout, `cmap` for the palette
-and `legend_label` for units. It sets the scale from each table independently.
-Use `save_path` for a PNG or SVG and `show_plot=False` for batch exports.
+Use `plot_map(areas, column)` with one row per polygon or multipolygon and
+a numeric indicator. It returns Matplotlib axes. Set `ax` for a custom layout,
+`cmap` for the palette and `legend_label` for units. Missing and infinite
+observations are grey and have no label. Zero is a valid observation.
+
+| Option | Effect |
+|---|---|
+| `labels=True` | Print the mapped value. Default is off. |
+| `labels="region"` | Display a column independently of the colour. |
+| `labels=["region", "total"]` | Place fields on separate lines. |
+| `labels="{region}\n{rate:.1f}%"` | Format named fields. Store 3.5 for 3.5%. A missing field value suppresses this label. |
+| `label_size=11`, `label_box=False` | Font size in points and optional white box. Unboxed polygon text uses automatic black or white contrast. |
+| `breaks=[3, 4]` | Create three bands. Each threshold belongs to the higher band. Supply finite increasing thresholds. |
+| `vmin=0, vmax=1500` | Fix continuous colour limits. Omit for automatic limits. Incompatible with breaks. |
+
+Use `save_path` for an image and `show_plot=False` for batch exports.
+Polygon labels use the largest part of each geometry. Large layers use an
+interior representative point for speed. Label placement does not resolve
+collisions. For many areas, provide a column with empty strings for labels to omit.
 
 ## Map points
 
 `plot_point_map` accepts coordinate columns or point geometry. Use
-`color_column` for a category or numeric value. `marker_size` controls the
-common marker size. For an interactive map, `plot_point_map_interactive`
-supports `info_dict` and an optional table. Check the [API](api.md) for
-the exact parameter names.
+`color_column` for categories or numeric values. Without `size_column`,
+`marker_size` controls the common marker area. With `size_column`, areas
+scale linearly up to `100 * marker_size` square points (600 by default).
+Use finite non-negative values with at least one positive value. A zero
+has no marker area. The scale is relative to the filtered dataset.
+The same label options apply. `labels=True` uses the size column first,
+then the colour column. Otherwise specify a field or template.
+
+For an overlay, pass `ax` returned by `plot_map` and `overlay=True`.
+The base layer needs a known CRS. For untagged polygons, supply the true
+source CRS via `plot_map(..., crs="EPSG:32632")` if they use that projection.
+The points are transformed into that CRS and the axes retain their extent.
+The overlay does not add another basemap or clip to polygon interiors.
+Filter points first if necessary. See the [worked example](../README.md#add-sites-to-a-regional-map).
+
+For an interactive map, `plot_point_map_interactive` supports `info_dict`
+and an optional table. The new options apply to static maps only.
 
 ## Sharing
 

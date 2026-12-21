@@ -28,6 +28,7 @@ from valdec.decorators import validate
 from geo_ita.src._map_background import add_background
 
 import geo_ita.src.config as cfg
+from geo_ita.src._map_layers import annotate, classified, label_texts, point_sizes
 from geo_ita.src._data import get_df
 from geo_ita.src._data_enrichment import (
     _clean_denomination_text, AddGeographicalInfo, _create_geo_dataframe, _get_margins
@@ -727,10 +728,20 @@ def plot_point_map(
     save_path: Union[str, Path] = None,
     add_map_background: bool = False,
     show_plot: bool = True,
-    dpi: int = 100
+    dpi: int = 100,
+    *,
+    size_column: Optional[str] = None,
+    labels=False,
+    label_box: bool = False,
+    label_size: Union[int, float] = 11,
+    overlay: bool = False
 ) -> Axes:
     """
-    Plots a point map based on the provided DataFrame and filters.
+    Plot points, optionally on axes returned by plot_map.
+
+    size_column scales marker area proportionally. labels accepts a column,
+    a list or a format template. label_box adds a white background.
+    overlay keeps the existing extent and reprojects points to the map CRS.
 
     Args:
         df0 (pd.DataFrame): DataFrame containing the data to plot.
@@ -758,9 +769,18 @@ def plot_point_map(
     Returns:
         Axes: Matplotlib Axes object with the plot.
     """
+    if overlay and (ax is None or not getattr(ax, "_geo_ita_crs", None)):
+        raise ValueError("overlay requires axes from plot_map with a known CRS.")
+    if overlay and add_map_background:
+        raise ValueError("Add the background on the base map before overlaying points.")
     df = df0.copy()
     df = _create_geo_dataframe(df, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)
-    df.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
+    target = ax._geo_ita_crs if overlay else cfg.OPENSTREETMAP_CRS
+    df = df.to_crs(target)
+    if overlay:
+        limits = ax.get_xlim(), ax.get_ylim()
+        old_aspect = ax.get_aspect()
+
 
     filter_level, filter_list = _get_filter_params(filter_regione, filter_provincia, filter_comune)
     filter_list = ensure_list(filter_list)
@@ -768,25 +788,52 @@ def plot_point_map(
         shape = get_df(filter_level)
         shape = _filter_data(shape, filter_list, filter_level)
         shape = gpd.GeoDataFrame(shape, geometry="geometry")
-        shape.crs = {'init': cfg.SHAPE_CRS}
-        shape.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
+        shape = shape.set_crs(cfg.SHAPE_CRS) if shape.crs is None else shape
+        shape = shape.to_crs(target)
         df = gpd.tools.sjoin(df, shape[["geometry"]], predicate='within')
         shape_list = [(shape, 0.4, "0.6")]
-        if filter_level == GeoLevel.REGIONE:
+        if overlay:
+            shape_list = []
+        elif filter_level == GeoLevel.REGIONE:
             shape_list.extend(_get_additional_shapes(GeoLevel.PROVINCIA, filter_list, filter_level))
         elif filter_level == GeoLevel.PROVINCIA:
             shape_list.extend(_get_additional_shapes(GeoLevel.COMUNE, filter_list, filter_level))
     else:
-        shape_list = _get_default_shapes()
+        shape_list = [] if overlay else _get_default_shapes()
 
-    fig = None
     if ax is None:
-        fig, ax = plt.subplots()
+        _, ax = plt.subplots()
 
     if title:
         ax.set_title(title, fontsize=title_size)
 
-    _plot_points(df, ax, color_column, color, marker, marker_size, marker_alpha, show_colorbar, legend_font)
+    sizes, ticks = point_sizes(df, size_column, marker_size)
+    texts = label_texts(df, labels, size_column or color_column)
+    old_legend = ax.get_legend()
+    if old_legend is not None and (ticks or (color_column and not is_numeric_dtype(df[color_column]))):
+        ax.add_artist(old_legend)
+    start = len(ax.collections)
+    _plot_points(df, ax, color_column, color, marker, sizes if ticks else marker_size,
+                 marker_alpha, show_colorbar, legend_font)
+    if overlay or ticks:
+        for collection in list(ax.collections)[start:]:
+            collection.set_zorder(6)
+            if not color_column:
+                collection.set_alpha(marker_alpha)
+                collection.set_edgecolor("white")
+    if ticks:
+        if color_column and ax.get_legend() is not None and ax.get_legend() is not old_legend:
+            ax.add_artist(ax.get_legend())
+        handles = [plt.Line2D([], [], linestyle="", marker=marker, markersize=np.sqrt(area),
+                              color=(color or "C0") if not color_column else "0.4", label=f"{v:g}")
+                   for v, area in ticks]
+        ax.legend(handles=handles, title=size_column, loc="upper left" if old_legend else "lower left",
+                  frameon=False, labelspacing=1.5)
+    annotate(ax, df, texts, label_box, label_size, sizes=sizes)
+    if overlay:
+        ax.set_xlim(limits[0])
+        ax.set_ylim(limits[1])
+        ax.set_aspect(old_aspect)
     if add_map_background:
         ctx = _optional_plot_module("contextily", "basemap")
         ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik)
@@ -794,7 +841,7 @@ def plot_point_map(
 
     ax.axis('off')
     if save_path:
-        plt.savefig(save_path, bbox_inches='tight', dpi=dpi)
+        ax.figure.savefig(save_path, bbox_inches='tight', dpi=dpi)
     if show_plot:
         plt.show()
 
@@ -805,7 +852,7 @@ def _get_additional_shapes(level, filter_list, filter_level):
     shape = get_df(level)
     shape = _filter_data(shape, filter_list, filter_level)
     shape = gpd.GeoDataFrame(shape, geometry="geometry")
-    shape.crs = {'init': cfg.SHAPE_CRS}
+    shape = shape.set_crs(cfg.SHAPE_CRS)
     shape.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
     return [(shape, 0.2, "0.8")]
 
@@ -816,7 +863,7 @@ def _get_default_shapes():
         shape = get_df(level)
         shape = gpd.GeoDataFrame(shape, geometry="geometry")
         if shape.crs is None:
-            shape.crs = {'init': cfg.SHAPE_CRS}
+            shape = shape.set_crs(cfg.SHAPE_CRS)
         shape.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
         shapes.append((shape, lw, ec))
     return shapes
@@ -837,11 +884,11 @@ def _plot_numeric_points(df, ax, color_tag, color, marker, size, marker_alpha, s
     cmap = get_cmap(color or "Blues")
     scatter = ax.scatter(df.geometry.x, df.geometry.y, c=df[color_tag], cmap=cmap, vmin=vmin, vmax=vmax,
                          alpha=marker_alpha,
-                         linewidths=0.1, marker=marker, s=size, edgecolors=color or "blue")
+                         linewidths=0.1, marker=marker, s=size, edgecolors="none")
     if show_colorbar:
         sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(vmin=vmin, vmax=vmax))
         sm._A = []
-        cbar = plt.colorbar(sm, ax=plt.gca())
+        cbar = ax.figure.colorbar(sm, ax=ax)
         cbar.ax.tick_params(labelsize=legend_font or 12)
 
 
@@ -856,7 +903,8 @@ def _plot_categorical_points(df, ax, color_tag, color, marker, size, marker_alph
     for label in color_labels:
         df_plot = df[df[color_tag] == label]
         ax.scatter(df_plot.geometry.x, df_plot.geometry.y, color=color_map[label], label=label, alpha=marker_alpha,
-                   linewidths=0.5, s=size, marker=marker)
+                   linewidths=0.5, s=size if np.isscalar(size) else size[(df[color_tag] == label).to_numpy()],
+                   marker=marker)
 
     ax.legend(loc="center left", title=color_tag, prop={'size': legend_font or 12},
               title_fontsize=(legend_font or 12) * 1.1, bbox_to_anchor=(1, 0.5))
@@ -1167,9 +1215,13 @@ def _plot_density(df, ax, color_tag, color, bw_method, log_scale, shape):
 
 
 def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
-             save_path=None, show_plot=True, ax=None):
+             save_path=None, show_plot=True, ax=None, labels=False, label_box=False,
+             breaks=None, vmin=None, vmax=None, crs=None, label_size=11):
     """Draw a numeric column from a registry or another polygon frame, offline.
 
+    Use labels=True, a column, a list or a template such as "{name}\n{rate:.1f}%".
+    label_box adds a white background. Use breaks for discrete bands or
+    vmin and vmax for a continuous scale. crs declares untagged geometries.
     Returns the Matplotlib axes. Missing observations use grey, independently
     of the numeric scale. Provide one row per area and a geometry column.
     """
@@ -1186,16 +1238,40 @@ def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
         raise ValueError("The selected areas contain no finite values.")
     if ax is None:
         _, ax = plt.subplots(figsize=(7, 8), layout="constrained")
+    if crs is not None:
+        data = data.set_crs(crs)
+    ax._geo_ita_crs = data.crs
+    values = data[column]
+    texts = label_texts(data, labels, column)
+    handles = []
+    title_key = legend_label or column.replace("_", " ").capitalize()
+    if breaks is not None:
+        if vmin is not None or vmax is not None:
+            raise ValueError("Use breaks or vmin/vmax separately.")
+        cmap, norm, handles = classified(values, breaks, cmap)
+        options = dict(norm=norm, legend=False)
+    else:
+        low = values.min() if vmin is None else vmin
+        high = values.max() if vmax is None else vmax
+        if not np.isfinite([low, high]).all() or ((vmin is not None or vmax is not None) and low >= high):
+            raise ValueError("Provide finite limits with vmin < vmax.")
+        options = dict(vmin=vmin, vmax=vmax, legend=True,
+                       legend_kwds={"orientation": "horizontal", "shrink": .78, "pad": .025,
+                                    "label": title_key})
+    first = len(ax.collections)
     data.plot(column=column, ax=ax, cmap=cmap, linewidth=0.55, edgecolor="#748792",
-              missing_kwds={"color": "#d9dce1"}, legend=True,
-              legend_kwds={"orientation": "horizontal", "shrink": .78, "pad": .025,
-                           "label": legend_label or column.replace("_", " ").capitalize()})
+              missing_kwds={"color": "#d9dce1"}, **options)
+    annotate(ax, data, texts, label_box, label_size, values=values.to_numpy(), artist=ax.collections[first])
     ax.set_axis_off()
     if title:
         ax.set_title(title, fontsize=16, color="#183449", weight="bold", pad=12)
     if data[column].isna().any():
-        ax.legend(handles=[Patch(facecolor="#d9dce1", label="No data")],
-                  loc="lower left", frameon=False)
+        handles.append(Patch(facecolor="#d9dce1", label="No data"))
+    if breaks is not None:
+        ax.legend(handles=handles, title=title_key, loc="upper center", bbox_to_anchor=(.5, 0),
+                  ncol=min(4, len(handles)), frameon=False)
+    elif handles:
+        ax.legend(handles=handles, loc="lower left", frameon=False)
     if save_path is not None:
         ax.figure.savefig(save_path, bbox_inches="tight", dpi=160)
     if show_plot:
