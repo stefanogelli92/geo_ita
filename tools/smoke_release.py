@@ -48,7 +48,17 @@ def main():
         area = coverage(points, mode="area", territory="Roma", radius=500, return_geometry=True)
         from geo_ita.plot import plot_density_map, plot_coverage
         import matplotlib.pyplot as plt
-        ax = plot_density_map(points, territory="Roma", cell_m=1000, show_plot=False)
+        from geo_ita.spatial import DensityGrid
+        from geo_ita.batch import enrich
+        from geo_ita.plot import plot_density_map_interactive, plot_point_map_interactive
+        grid = DensityGrid(points, territory="Roma", cell_m=1000)
+        sampled = enrich(points, density=grid)
+        assert sampled.density.iloc[0] == 1 and pd.isna(sampled.density.iloc[1])
+        view = plot_density_map_interactive(grid, show_plot=False)
+        dest = Path(work) / "sites.html"
+        plot_point_map_interactive(sampled, ax=view, overlay=True, save_path=dest, show_plot=False)
+        assert dest.is_file()
+        ax = plot_density_map(grid, show_plot=False)
         assert ax.images[0].get_array().sum() == 1
         plt.close(ax.figure)
         ax = plot_coverage(area, sites=points, show_plot=False)

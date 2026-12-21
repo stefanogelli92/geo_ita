@@ -32,9 +32,9 @@ python -m pip install geo-ita
 ```
 
 The examples use pandas. The optional population example also needs a local HDX file. For Polars support in the batch functions, install
-`python -m pip install "geo-ita[polars]"`. The static map examples below use **0.4.0rc5** and the January 2026 ISTAT reference.
+`python -m pip install "geo-ita[polars]"`. The map examples below use **0.4.0rc6** and the January 2026 ISTAT reference.
 For a local installation of this candidate, open the directory containing the wheel
-and run `python -m pip install ./geo_ita-0.4.0rc5-py3-none-any.whl`.
+and run `python -m pip install ./geo_ita-0.4.0rc6-py3-none-any.whl`.
 Local data updates may change the output.
 
 ## Public data for Italy
@@ -515,29 +515,6 @@ region while the colour still represents deliveries.
 Administrative maps fill missing numeric values with zero by default.
 Pass `fillna=None` on a static numeric map to show unreported regions in grey.
 
-<details>
-<summary>Optional · Switch between deliveries and returns in a browser</summary>
-
-Reuse `monthly` and `names` from above. The interactive function also looks
-up the boundaries. The dictionary sets the indicator names shown to the reader.
-
-```python
-from geo_ita.plot import plot_choropleth_map_regionale_interactive
-
-plot_choropleth_map_regionale_interactive(
-    monthly, "region", {"January": "Deliveries", "returns": "Returns (%)"},
-    filter_regione=names, title="January", fig_size=(510, 480),
-    save_path="deliveries.html", show_plot=False,
-)
-```
-
-Open `deliveries.html` and select **Returns (%)**. Umbria has the lowest
-delivery volume and the highest return rate (5%).
-
-<img src="docs/assets/guide-selector.png" width="820" alt="Return rate selector and table for the same five regions.">
-
-</details>
-
 ### Compare months on a shared scale
 
 Use the same `monthly` table. Each call receives one Matplotlib axis via `ax`.
@@ -630,6 +607,31 @@ For a standalone site map, omit `ax` and `overlay`. An overlay preserves the
 existing extent. It does not exclude sites outside the selected polygons.
 Filter the sites separately when membership matters.
 
+### Explore indicators and sites in a browser
+
+Reuse `monthly` and `hubs` above. Each administrative function has an
+`_interactive` variant. Pass its return value as `ax` when adding the
+sites. Save the finished view on the last call.
+
+```python
+from geo_ita.plot import plot_choropleth_map_regionale_interactive, plot_point_map_interactive
+
+view = plot_choropleth_map_regionale_interactive(
+    monthly, "region", {"January": "Deliveries", "returns": "Returns (%)"},
+    filter_regione=monthly.region.tolist(), title="January · regional performance",
+    fig_size=(540, 540), show_plot=False)
+plot_point_map_interactive(hubs, ax=view, overlay=True, size_column="staff", labels="site",
+                           info_dict={"site":"Hub", "staff":"Staff"}, layer_name="Hubs",
+                           save_path="deliveries.html", show_plot=False)
+```
+
+Open `deliveries.html` in a browser. Select **Returns (%)** to see how
+Umbria combines the fewest deliveries with the highest return rate (5%).
+Hover over a hub to read staffing. Click **Hubs** to hide or restore the
+circles and their labels. The HTML includes the data needed to draw the map.
+
+<img src="docs/assets/guide-selector.png" width="820" alt="Five regions by return rate with staffing circles and a linked indicator table.">
+
 ### Map point density
 
 One row per customer is enough. By default, `plot_density_map` counts rows
@@ -685,6 +687,61 @@ plt.show()
 These maps use different units. For exact totals, use grid mode. Smoothing
 can reduce intensity near the boundary. See [density options](docs/maps.md#point-density)
 for projected coordinates, filters, weights and smoothing.
+
+### Compare candidate sites using the same density grid
+
+Where is demand most concentrated around three possible collection points?
+Reuse the simulated `customers` above. Build the order grid once, then read
+the cell containing each site. This works even when the sites do not appear
+in the customer data. No municipality column is required.
+
+```python
+import pandas as pd
+from geo_ita.spatial import DensityGrid
+from geo_ita.batch import enrich
+
+grid = DensityGrid(customers, weights="orders", territory="Bologna",
+                   cell_m=100, sigma_m=600)
+sites = pd.DataFrame({"site": ["West", "Central", "East"],
+                      "lon": [11.288, 11.345, 11.403], "lat": [44.532, 44.502, 44.479]})
+scored = enrich(sites, density=grid, density_column="orders_km2")
+scored["orders_km2"] = scored.orders_km2.round(1)
+print(scored.to_string(index=False))
+```
+
+```text
+   site    lon    lat  orders_km2
+   West 11.288 44.532       173.1
+Central 11.345 44.502       140.9
+   East 11.403 44.479        87.3
+```
+
+West has the highest estimated order intensity of these three sites.
+Here `sigma_m=600` controls Gaussian smoothing. To count orders within a
+strict distance, use `aggregate_nearby` with `radius=600` and
+`aggregation={"orders": "sum"}`. A 600 m smoothing scale includes
+contributions from farther away.
+
+You can pass the same grid to `plot_density_map(grid)` or explore it in
+a browser with the three candidate sites.
+
+```python
+from geo_ita.plot import plot_density_map_interactive, plot_point_map_interactive
+
+view = plot_density_map_interactive(grid, title="Bologna · monthly orders per km²",
+                                    legend_label="Orders / km²", show_plot=False)
+plot_point_map_interactive(scored, ax=view, overlay=True, labels="site",
+                           info_dict={"site":"Candidate", "orders_km2":"At site · orders / km²"},
+                           layer_name="Candidate sites", table=True,
+                           save_path="density.html", show_plot=False)
+```
+
+<img src="docs/assets/guide-density-sites.png" width="820" alt="Order intensity across Bologna and the values at three proposed collection points.">
+
+In `density.html`, the point tooltip reports the site value. The cell
+tooltip follows the cursor, which can move into a neighbouring cell while
+still touching the circle. Run `python -m examples.interactive_maps` to
+recreate both HTML files offline.
 
 ### Use a table with geometry
 

@@ -1,102 +1,13 @@
 """Static density maps. Aggregate in a metric equal-area CRS before rendering."""
-import math
-import warnings
-
 import geopandas as gpd
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm, Normalize, LinearSegmentedColormap
 from matplotlib.path import Path
 import numpy as np
-from pyproj import Transformer
-from scipy.ndimage import gaussian_filter
 import shapely
 from shapely.geometry.polygon import orient
 
-from ._coverage import _numbers, _select, _territory
-from ._distances import coordinates
-from ._spatial_index import project
-
-_CRS = 3035
-_MAX_CELLS = 2_000_000
-
-
-def _positive(value, name):
-    if isinstance(value, bool) or not np.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be finite and positive.")
-    return float(value)
-
-
-def _points(frame, lat, lon, geometry, crs, weights, boundary):
-    if geometry is not None and (lat or lon):
-        raise ValueError("Choose point geometry or coordinate columns.")
-    if geometry is None and not lat and not lon and not isinstance(frame, gpd.GeoDataFrame):
-        for x, y in (("lon","lat"), ("longitude","latitude"), ("Lon","Lat")):
-            if x in frame.columns and y in frame.columns:
-                lon, lat = x, y
-                break
-    if lat or lon:
-        if not (lat and lon) or lat == lon:
-            raise ValueError("Supply both distinct longitude and latitude columns.")
-        frame_xy = project(frame, [lon,lat])
-    else:
-        frame_xy = frame
-        name = geometry or (frame.geometry.name if isinstance(frame, gpd.GeoDataFrame) else "geometry")
-        if name not in frame.columns:
-            raise ValueError("Provide lon/lat, longitude/latitude or point geometry.")
-        series = gpd.GeoSeries(frame[name])
-        if not (series.geom_type.eq("Point") | series.isna() | series.is_empty).all():
-            raise ValueError("Density requires point geometry.")
-    xy, pos, inverse = coordinates(frame_xy, lat, lon, geometry, crs)
-    if len(pos) != len(frame):
-        warnings.warn(f"Excluded {len(frame)-len(pos)} rows with invalid coordinates.", stacklevel=3)
-    values = None if weights is None else _numbers(frame, weights, "weights")[pos]
-    # Accumulate duplicates once per location, then select against the union.
-    totals = np.bincount(inverse, weights=values, minlength=len(xy))
-    keep = _select(xy, boundary)
-    if not keep.any():
-        raise ValueError("No valid points inside the selected territory.")
-    x,y = Transformer.from_crs(4326, _CRS, always_xy=True).transform(*xy[keep].T)
-    return np.asarray(x), np.asarray(y), totals[keep]
-
-
-def _grid(x, y, weights, bounds, method, cell_m, sigma_m, bw_method):
-    if method not in ("grid", "smooth"):
-        raise ValueError("method must be 'grid' or 'smooth'.")
-    if method == "grid" and (sigma_m is not None or bw_method is not None):
-        raise ValueError("Smoothing parameters require method='smooth'.")
-    if sigma_m is not None and bw_method is not None:
-        raise ValueError("Use sigma_m or bw_method, not both.")
-    l,b,r,t = bounds
-    span = max(r-l,t-b)
-    if cell_m is None:
-        cell_m = max(1., 10**math.ceil(math.log10(span/800)))
-    step = _positive(cell_m, "cell_m")
-    if not np.isfinite(span/step) or span/step > _MAX_CELLS:
-        raise ValueError("Increase cell_m or select a smaller territory.")
-    nx,ny = math.ceil(r/step)-math.floor(l/step), math.ceil(t/step)-math.floor(b/step)
-    if nx*ny > _MAX_CELLS or min(nx,ny)<1:
-        raise ValueError("Increase cell_m or select a smaller territory.")
-    xe = (math.floor(l/step)+np.arange(nx+1))*step
-    ye = (math.floor(b/step)+np.arange(ny+1))*step
-    # Keep boundary points in the outermost bin despite reprojection round-off.
-    values = np.histogram2d(np.clip(x,xe[0],xe[-1]), np.clip(y,ye[0],ye[-1]),
-                            bins=(xe,ye), weights=weights)[0].T
-    if method == "smooth":
-        if bw_method is not None:
-            # Convert legacy relative bandwidth to an isotropic metric equivalent.
-            if weights.sum() <= 0:
-                raise ValueError("bw_method requires positive total weight.")
-            w = weights / weights.sum()
-            spread = np.sqrt(sum(np.average((p-np.average(p,weights=w))**2,weights=w)
-                                 for p in (x,y))/2)
-            factor = ((w@w)**(1/6) if bw_method in ("scott","silverman")
-                      else _positive(float(bw_method),"bw_method"))
-            sigma_m = max(step, spread*factor)
-        sigma = 3*step if sigma_m is None else _positive(sigma_m, "sigma_m")
-        if sigma/step > 512:
-            raise ValueError("Use a coarser cell_m or smaller sigma_m.")
-        values = gaussian_filter(values, sigma/step, mode="constant") / (step/1000)**2
-    return xe, ye, values
+from ._density_grid import DensityGrid, _CRS
 
 
 def _clip_path(land):
@@ -139,13 +50,19 @@ def plot_density_map(
         raise ValueError("Use weights or its legacy alias color_column.")
     if color is not None and cmap is not None:
         raise ValueError("Use color or cmap.")
-    if method is None:
-        method = "smooth" if sigma_m is not None or bw_method is not None else "grid"
-    weights = color_column if weights is None else weights
-    boundary = _territory("Italia" if territory is None else territory, level)
-    x,y,w = _points(df0,latitude_column,longitude_column,geometry_column,input_crs,weights,boundary)
-    land = gpd.GeoSeries([boundary], crs=4326).to_crs(_CRS).iloc[0]
-    xe,ye,values = _grid(x,y,w,land.bounds,method,cell_m,sigma_m,bw_method)
+    xy = None if longitude_column is None and latitude_column is None else (longitude_column, latitude_column)
+    if isinstance(df0, DensityGrid):
+        if level != "comune" or any(v is not None for v in (
+                weights, color_column, method, cell_m, sigma_m, territory, bw_method, xy, geometry_column, input_crs)):
+            raise ValueError("Set calculation options when building DensityGrid.")
+        grid = df0
+    else:
+        grid = DensityGrid(df0, weights=color_column if weights is None else weights,
+                           territory=territory, level=level, method=method, cell_m=cell_m,
+                           sigma_m=sigma_m, xy=xy, crs=input_crs, geometry_column=geometry_column,
+                           bw_method=bw_method)
+    land, method, weights = grid.land, grid.method, grid.weights
+    xe, ye, values = grid.x_edges, grid.y_edges, grid.values
     if log_scale and not np.any(values>0):
         raise ValueError("Log scale requires positive values.")
     low = (values[values>0].min() if log_scale else 0.) if vmin is None else vmin

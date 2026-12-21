@@ -46,8 +46,28 @@ def _configure(obj, comune, provincia, regione):
         obj.set_regioni_tag(regione)
 
 
-def enrich(frame, *, comune, provincia=None, regione=None, diagnostics=False, suffix=None):
-    """Simple municipality matching with one output per input, in input order."""
+def enrich(frame, *, comune=None, provincia=None, regione=None, diagnostics=False, suffix=None,
+           density=None, density_column="density", xy=None, crs=None, geometry_column=None):
+    """Attach municipality information, sampled density, or both in input order."""
+    if comune is None and (density is None or provincia or regione or diagnostics or suffix):
+        raise ValueError("Provide comune for administrative enrichment or density for sampling.")
+    if density is None and (xy is not None or crs is not None or geometry_column or density_column != "density"):
+        raise ValueError("Sampling options require density.")
+    if density is not None:
+        from .spatial import DensityGrid
+        if not isinstance(density, DensityGrid):
+            raise TypeError("density must be a DensityGrid")
+        if not isinstance(density_column, str) or not density_column or density_column in frame.columns:
+            raise ValueError("Provide a new density_column name.")
+        values = density.sample(frame, xy=xy, crs=crs, geometry_column=geometry_column)
+        if isinstance(frame, pd.DataFrame):
+            frame = frame.copy()
+            frame[density_column] = values
+        else:
+            import polars as pl
+            frame = frame.with_columns(pl.Series(density_column, values, nan_to_null=True))
+        if comune is None:
+            return frame
     keys = [k for k in (comune, provincia, regione) if k is not None]
     data, distinct = _project(frame, keys)
     if comune is None or data.empty:

@@ -78,7 +78,21 @@ The overlay does not add another basemap or clip to polygon interiors.
 Filter points first if necessary. See the [worked example](../README.md#add-sites-to-a-regional-map).
 
 For an interactive map, `plot_point_map_interactive` supports `info_dict`
-and an optional table. The new options apply to static maps only.
+and an optional table. Pass `ax=view, overlay=True` to add sites to any
+interactive administrative view or density grid. A standalone point map
+shows a site table by default. Overlays default to `table=False`.
+Use `labels` for text or templates and `size_column` for proportional area.
+Click the layer legend to hide sites and labels together. Automatic collision
+placement is limited to static maps. Set `show_plot=False` on intermediate
+calls and `save_path` on the last one. The HTML embeds Bokeh and data.
+Only enable `add_map_background=True` on the base view if online tiles are
+acceptable. Site coordinates, labels, size and colour fields travel in the
+file. Supply `info_dict` to select additional public fields. By default the
+first ten columns are considered. Check exported data before sharing.
+
+Both point functions accept `input_crs`. For geographic columns use
+longitude and latitude in degrees. Projected columns should specify their
+CRS explicitly to avoid legacy inference using ISTAT boundaries.
 
 ## Label placement
 
@@ -185,3 +199,23 @@ the calculation. The colour keys are `uncovered`, `exclusive` and `overlap`.
 Standard examples use local boundaries. An optional online basemap requires
 the basemap extra and a network connection. Interactive HTML can contain
 individual coordinates and values. Inspect the file before sharing it.
+
+## Reuse a density grid
+
+`DensityGrid` uses the same calculation options as the static density map.
+Use `xy=("x", "y"), crs=32632` for projected columns. Choose the input
+and query CRS independently. Pass a GeoSeries or GeoDataFrame with a CRS
+as `territory` to work without the registry. Named territories require it.
+Specify grid options once when constructing the grid.
+
+`grid.sample(sites)` reads the containing cell without interpolation.
+`enrich(sites, density=grid, density_column="orders_km2")` attaches the
+same values to pandas or Polars rows. Optionally add `comune="city"`
+for registry enrichment. Duplicate rows and order are retained.
+Missing or invalid positions and sites outside the territory yield
+NaN or null. Empty cells inside the territory have zero in grid mode.
+Grid totals are per cell. Smoothed values are per square kilometre.
+Source sites contribute to their own cells. Smoothing has no edge
+correction. The interactive raster masks cells by their centre, so a
+boundary cell can be hidden even if a site just inside it is valid.
+Use the sampled site value for such comparisons.

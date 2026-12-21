@@ -1,5 +1,12 @@
 # Public API reference
 
+## Density at query locations
+
+- `geo_ita.spatial.DensityGrid(frame, *, weights=None, territory=None, level="comune", method=None, cell_m=None, sigma_m=None, xy=None, crs=None, geometry_column=None, bw_method=None)`
+- `grid.sample(frame, *, xy=None, crs=None, geometry_column=None)` returns a NumPy array in input order.
+- `geo_ita.plot.plot_density_map_interactive(grid, *, title=None, fig_size=(660, 600), cmap="YlGnBu", legend_label=None, save_path=None, show_plot=True)`
+- See [sampling and units](maps.md#reuse-a-density-grid).
+
 ## Network coverage
 
 See [coverage](coverage.md) for target, weighted, population and land area
@@ -97,8 +104,8 @@ All static polygon and point functions accept `label_layout` and `label_priority
 - `plot_choropleth_map_comunale_interactive(df: pd.DataFrame, comune_column: str, color_columns: Union[str, list, dict], **kwargs)`
 - `plot_choropleth_map_provinciale_interactive(df: pd.DataFrame, provincia_column: str, color_columns: Union[str, list, dict], **kwargs)`
 - `plot_choropleth_map_regionale_interactive(df: pd.DataFrame, regione_column: str, color_columns: Union[str, list, dict], **kwargs)`
-- `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=False, show_plot: bool=True, dpi: int=100, *, size_column=None, labels=False, label_box=False, label_size=11, label_layout="move", label_priority=None, overlay=False)`
-- `plot_point_map_interactive(df0: pd.DataFrame, latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: str=None, info_dict: Dict[str, str]=None, title: str=None, table: bool=True, width: int=1500, height: int=800, save_path: Union[str, Path]=None, show_plot: bool=True, add_map_background: bool=False)`
+- `plot_point_map(df0: pd.DataFrame, latitude_column: Optional[str]=None, longitude_column: Optional[str]=None, geometry_column: Optional[str]=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: Optional[str]=None, color: Optional[str]=None, ax=None, title: Optional[str]=None, title_size: float=20, legend_font: Union[int, float]=None, show_colorbar: bool=True, marker: str='o', marker_size: int=6, marker_alpha: float=1, save_path: Union[str, Path]=None, add_map_background: bool=False, show_plot: bool=True, dpi: int=100, *, size_column=None, labels=False, label_box=False, label_size=11, label_layout="move", label_priority=None, overlay=False, input_crs=None)`
+- `plot_point_map_interactive(df0: pd.DataFrame, latitude_column: str=None, longitude_column: str=None, geometry_column: str=None, filter_comune: Union[str, List[str]]=None, filter_provincia: Union[str, List[str]]=None, filter_regione: Union[str, List[str]]=None, color_column: str=None, info_dict: Dict[str, str]=None, title: str=None, table=None, width: int=1500, height: int=800, save_path: Union[str, Path]=None, show_plot: bool=True, add_map_background: bool=False, *, ax=None, overlay=False, size_column=None, labels=False, color="#df5b29", marker_size=9, layer_name="Sites", input_crs=None)`
 
 ## Distance semantics
 
@@ -126,6 +133,6 @@ planar distances and the limits of population estimates.
 
 See [postal and batch checks](postal-batch.md) for input formats and evidence.
 
-- `geo_ita.batch.enrich(frame, *, comune, provincia=None, regione=None, diagnostics=False, suffix=None)`
+- `geo_ita.batch.enrich(frame, *, comune=None, provincia=None, regione=None, diagnostics=False, suffix=None, density=None, density_column="density", xy=None, crs=None, geometry_column=None)`
 - `geo_ita.batch.check_quality(frame, *, comune=None, provincia=None, regione=None, cap=None, reference=None, longitude=None, latitude=None, boundaries=None, codice_comune=None, codice_provincia=None, codice_regione=None, sigla=None)`
 - `geo_ita.postal.PostalIndex(source=None).status(value, code=None)`

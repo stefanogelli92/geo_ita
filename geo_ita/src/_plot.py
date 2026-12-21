@@ -1,11 +1,9 @@
-import os
 import logging
 from typing import Union, Dict, List, Optional
 from pathlib import Path
 
 from importlib import import_module
 import matplotlib.pyplot as plt
-from bokeh.io import output_file, show
 from matplotlib.pyplot import get_cmap
 from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter
@@ -14,25 +12,15 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 from pandas.api.types import is_numeric_dtype, is_string_dtype
-from bokeh.palettes import (
-    Blues9, Greens9, Reds9, Greys9, Purples9, Oranges9, Category10, Category20, RdYlGn11, Viridis256
-)
-from bokeh.plotting import save, figure
-from bokeh.layouts import column, row
-from bokeh.models.mappers import LinearColorMapper
-from bokeh.models import (
-    ColumnDataSource, WheelZoomTool, HoverTool, DataTable, TableColumn, Select, CustomJS, GeoJSONDataSource, ColorBar,
-    CategoricalColorMapper, NumberFormatter, NumeralTickFormatter, Plot
-)
 from valdec.decorators import validate
-from geo_ita.src._map_background import add_background
+from geo_ita.src import _interactive
 from geo_ita.src._density_map import plot_density_map
 
 import geo_ita.src.config as cfg
 from geo_ita.src._map_layers import annotate, classified, label_texts, point_sizes
 from geo_ita.src._data import get_df
 from geo_ita.src._data_enrichment import (
-    _clean_denomination_text, AddGeographicalInfo, _create_geo_dataframe, _get_margins
+    _clean_denomination_text, AddGeographicalInfo, _get_margins
 )
 from geo_ita.src.utils import infer_geographical_category, get_tag_registry, ensure_list, GeoLevel, CodeLevel, \
     clean_denomination_text_value, _linear_colormap, _human_format
@@ -113,7 +101,7 @@ def plot_choropleth_map_comunale(
     return _create_choropleth_map(df, comune_column, color_column, GeoLevel.COMUNE, interactive=False, **kwargs)
 
 
-@validate
+@validate("return", exclude=True)
 def plot_choropleth_map_comunale_interactive(
     df: pd.DataFrame,
     comune_column: str,
@@ -130,12 +118,12 @@ def plot_choropleth_map_comunale_interactive(
       kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-      None
+      Bokeh view for display or point overlays.
     """
-    _create_choropleth_map(df, comune_column, color_columns, GeoLevel.COMUNE, interactive=True, **kwargs)
+    return _create_choropleth_map(df, comune_column, color_columns, GeoLevel.COMUNE, interactive=True, **kwargs)
 
 
-@validate
+@validate("return", exclude=True)
 def plot_choropleth_map_provinciale_interactive(
     df: pd.DataFrame,
     provincia_column: str,
@@ -152,12 +140,12 @@ def plot_choropleth_map_provinciale_interactive(
       kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-      None
+      Bokeh view for display or point overlays.
     """
-    _create_choropleth_map(df, provincia_column, color_columns, GeoLevel.PROVINCIA, interactive=True, **kwargs)
+    return _create_choropleth_map(df, provincia_column, color_columns, GeoLevel.PROVINCIA, interactive=True, **kwargs)
 
 
-@validate
+@validate("return", exclude=True)
 def plot_choropleth_map_regionale_interactive(
     df: pd.DataFrame,
     regione_column: str,
@@ -174,9 +162,9 @@ def plot_choropleth_map_regionale_interactive(
       kwargs: Additional arguments passed to the generic `plot_choropleth_map`.
 
     Returns:
-      None
+      Bokeh view for display or point overlays.
     """
-    _create_choropleth_map(df, regione_column, color_columns, GeoLevel.REGIONE, interactive=True, **kwargs)
+    return _create_choropleth_map(df, regione_column, color_columns, GeoLevel.REGIONE, interactive=True, **kwargs)
 
 
 def _create_choropleth_map(
@@ -232,7 +220,7 @@ def _create_choropleth_map(
     # Aggregate observations first so geometry and parent boundaries survive.
     # Preserve user fields used by templates and priority on one-row-per-area inputs.
     extra = []
-    if not interactive:
+    if not interactive or kwargs.get("labels"):
         from string import Formatter
         spec = kwargs.get("labels")
         if isinstance(spec, str):
@@ -268,7 +256,8 @@ def _create_choropleth_map(
     if not interactive:
         return _plot_choropleth_map(df, list(color_columns.keys())[0], shape_list, line_width, **kwargs)
     else:
-        return _plot_bokeh_choropleth_map(df, geo_level, color_columns, shape_list, **kwargs)
+        return _interactive.areas(df, get_tag_registry(CodeLevel.DENOMINATION, geo_level),
+                                  color_columns, shape_list, **kwargs)
 
 
 def _prepare_choropleth_data(df0, geo_column, geo_level):
@@ -455,244 +444,6 @@ def _plot_choropleth_map(
     return ax
 
 
-simplify_values = {GeoLevel.REGIONE: 500,
-                   GeoLevel.PROVINCIA: 500,
-                   GeoLevel.COMUNE: 250}
-
-
-def _plot_bokeh_choropleth_map(
-    df: gpd.GeoDataFrame,
-    level: GeoLevel,
-    dict_values: Dict[str, str],
-    shape_list: List,
-    title: Optional[str] = None,
-    title_size: str = "25px",
-    fig_size: tuple = (800, 900),
-    save_path: Optional[str] = None,
-    show_plot: bool = True,
-):
-    """
-    Plots a choropleth map with the specified parameters using Bokeh.
-
-    Args:
-        df (gpd.GeoDataFrame): DataFrame containing the data to plot.
-        level (GeoLevel): Geographic level to plot (e.g., REGIONE, PROVINCIA, COMUNE).
-        dict_values (Dict[str, str]): Dictionary of columns to plot.
-        shape_list (List): List of shapes to be plotted on the map.
-        title (str): Title of the plot. Defaults to None.
-        title_size (str): Font size for the title. Defaults to "25px".
-        fig_size (tuple): Size of the figure. Defaults to (800, 900).
-        save_path (str): Path to save the plot. Defaults to None.
-        show_plot (bool): Whether to display the plot. Defaults to True.
-    """
-    inverted_dict = {value: key for (key, value) in dict_values.items()}
-    field_list = list(dict_values.keys())
-
-    palette_list_numerical = [Blues9,
-                              Greens9,
-                              Reds9,
-                              Purples9,
-                              Oranges9,
-                              Greys9]
-    palette_list = {}
-    legend_list = {}
-    is_numeric = {}
-    i = 0
-    for key, value in dict_values.items():
-        if is_numeric_dtype(df[key]):
-            palette_list[key] = {"field": "values_plot", "transform": LinearColorMapper(
-                palette=palette_list_numerical[i % len(palette_list_numerical)][::-1])}
-            legend_list[key] = 0
-            is_numeric[key] = True
-            i += 1
-        elif is_string_dtype(df[key]):
-            values = list(df[key].unique())
-            n_values = len(values)
-            palette_list[key] = {"field": "values_plot", "transform": CategoricalColorMapper(factors=values,
-                                                                                             palette=Category20[
-                                                                                                 20] if n_values > 10 else
-                                                                                             Category10[10])}
-            is_numeric[key] = False
-            legend_list[key] = 1
-    df["values_plot"] = df[field_list[0]]
-    df["line_color"] = "gray"
-    df["geometry"] = df["geometry"].simplify(simplify_values[level])
-    geosource = GeoJSONDataSource(geojson=df.to_json())
-    geosource2 = ColumnDataSource(data=df[[get_tag_registry(CodeLevel.DENOMINATION, level)] + list(dict_values.keys())])
-    mapper = palette_list[field_list[0]]
-    p = figure(title=title,
-               height=fig_size[1],
-               width=fig_size[0],
-               tools='pan, wheel_zoom, box_zoom, reset')
-    if title is not None:
-        p.title.text_font_size = title_size
-    p.xgrid.grid_line_color = None
-    p.ygrid.grid_line_color = None
-    p.xaxis.major_tick_line_color = None  # turn off x-axis major ticks
-    p.xaxis.minor_tick_line_color = None  # turn off x-axis minor ticks
-    p.yaxis.major_tick_line_color = None  # turn off y-axis major ticks
-    p.yaxis.minor_tick_line_color = None  # turn off y-axis minor ticks
-    p.xaxis.major_label_text_font_size = '0pt'  # preferred method for removing tick labels
-    p.yaxis.major_label_text_font_size = '0pt'  # preferred method for removing tick labels
-
-    fmt = NumberFormatter(format="0.[0] a")
-    columns = [TableColumn(field=a, title=b, formatter=fmt) if is_numeric[a] else TableColumn(field=a, title=b) for a, b
-               in dict_values.items()]
-    # Add patch renderer to figure.
-    if level == GeoLevel.COMUNE:
-        line_width = 0.1
-        columns = [TableColumn(field=cfg.TAG_COMUNE, title=str(level).capitalize())] + columns
-    elif level == GeoLevel.PROVINCIA:
-        line_width = 0.25
-        columns = [TableColumn(field=cfg.TAG_PROVINCIA, title=str(level).capitalize())] + columns
-    elif level == GeoLevel.REGIONE:
-        line_width = 0.5
-        columns = [TableColumn(field=cfg.TAG_REGIONE, title=str(level).capitalize())] + columns
-    else:
-        line_width = 0.1
-
-    data_table = DataTable(source=geosource2, columns=columns, selectable=False)
-    image = p.patches('xs', 'ys', source=geosource,
-                      fill_color=mapper,
-                      fill_alpha=0.7,
-                      # line_color='gray',
-                      line_color='line_color',
-                      line_width=line_width)
-    line_color = "darkgray"
-    for shape, lw, sf in shape_list:
-        shape["geometry"] = shape["geometry"].simplify(simplify_values[sf])
-        shape = GeoJSONDataSource(geojson=shape.to_json())
-        p.patches('xs', 'ys', source=shape,
-                  fill_alpha=0,
-                  line_color=line_color,
-                  line_width=lw)
-        line_color = "black"
-
-    tool_list = [(str(level).capitalize(), '@' + get_tag_registry(CodeLevel.DENOMINATION, level))]
-    for key, values in dict_values.items():
-        if is_numeric[key]:
-            tool_list.append((values, '@' + key + '{0.[0] a}'))
-        else:
-            tool_list.append((values, '@' + key))
-    p.add_tools(HoverTool(renderers=[image],
-                          tooltips=tool_list))
-    p.toolbar.active_scroll = p.select_one(WheelZoomTool)
-
-    color_bar = ColorBar(color_mapper=mapper["transform"], formatter=NumeralTickFormatter(format="0.[0] a"))
-    p.add_layout(color_bar, 'right')
-
-    if legend_list[field_list[0]] != 0:
-        color_bar.visible = False
-
-        factors = mapper["transform"].factors
-        palette = mapper["transform"].palette
-        colors = [palette[i % len(palette)] for i in range(len(factors))]
-        data = {'x': [df["geometry"].values[0].centroid.coords[0][0] for f in factors],
-                'y': [df["geometry"].values[0].centroid.coords[0][1] for f in factors],
-                'color': colors,
-                'factor': factors}
-        source_legend = ColumnDataSource(data=data)
-
-    else:
-        source_legend = ColumnDataSource(data={"x": [],
-                                               "y": [],
-                                               "color": [],
-                                               "factor": []})
-    legend_image = p.scatter(x="x", y="y", size=0, fill_color="color", legend_field="factor", line_width=0,
-                            source=source_legend)
-    p.legend.title = list(dict_values.values())[0]
-    p.legend.title_text_font_size = "20px"
-    p.legend.title_text_font_style = "bold"
-    if legend_list[field_list[0]] == 0:
-        p.legend.border_line_width = 0
-
-    geosource.selected.js_on_change('indices', CustomJS(
-        args=dict(source=geosource, source2=geosource2),
-        code="""
-            var f = cb_obj.indices[0];
-            console.log(f);
-            var data = source.data;
-            data["line_color"][f] = "blue";
-            source.change.emit();
-            var data2 = source2.data;
-            data2["line_color"][f] = "blue";
-            source2.change.emit();
-            """
-    ))
-
-    if len(field_list) > 1:
-        field_select = Select(title="Select:", value=list(dict_values.values())[0], options=list(dict_values.values()))
-        callback_code = """
-        var data = source.data;
-        var data_legend = source_legend.data;
-        var value_selected = inverted_dict[selection.value];
-        var type = legend_list[value_selected];
-        data['values_plot'] = data[value_selected];
-        image.glyph.fill_color = palette_list[value_selected];
-        legend[0].title = selection.value;
-        for (var key in data_legend) {
-                data_legend[key] = [];
-                }
-        if (type == 0){
-            color_bar.visible=true;
-            color_bar.color_mapper = palette_list[value_selected]["transform"];
-            legend[0].border_line_width = 0;
-            } else {
-            var factors = palette_list[value_selected]["transform"].factors;
-            var n_factor = factors.length;
-            var palette = palette_list[value_selected]["transform"].palette;
-            var colors = [];
-            var xx = [];
-            var yy = [];
-            for (var i = 0; i < n_factor; ++i){
-                colors.push(palette_list[value_selected]["transform"].palette[i%(palette.length)]);
-                xx.push(data["center_x"][0]);
-                yy.push(data["center_y"][0]);
-            }
-            data_legend["x"].push(...xx);
-            data_legend["y"].push(...yy);
-            data_legend["factor"].push(...factors);
-            data_legend["color"].push(...colors);
-            color_bar.visible=false;
-            legend[0].border_line_width = 1;
-        }
-        console.log("Select: " + value_selected);
-        source.change.emit();
-        source_legend.change.emit();
-        legend_image.change.emit();
-        p.change.emit();
-        """
-
-        callback = CustomJS(
-            args=dict(source=geosource,
-                      source_legend=source_legend,
-                      selection=field_select,
-                      inverted_dict=inverted_dict,
-                      palette_list=palette_list,
-                      legend_list=legend_list,
-                      color_bar=color_bar,
-                      image=image,
-                      legend_image=legend_image,
-                      legend=p.legend,
-                      p=p),
-            code=callback_code
-        )
-        field_select.js_on_change("value", callback)
-
-        plot = row(p, column(field_select, data_table))
-    else:
-        plot = row(p, data_table)
-
-    if save_path:
-        output_file(save_path, mode='inline')
-        save(plot)
-    if show_plot:
-        from bokeh.resources import INLINE
-        show(plot, resources=INLINE)
-
-    return plot
-
-
 def _optional_plot_module(name, extra):
     try:
         return import_module(name)
@@ -700,6 +451,24 @@ def _optional_plot_module(name, extra):
         if exc.name != name.split(".")[0]:
             raise
         raise ImportError(f"Install the geo-ita[{extra}] extra to use {name}.") from exc
+
+
+def _map_points(frame, lat, lon, geometry, crs):
+    """Use the spatial coordinate parser, preserving row order and duplicate sites."""
+    from ._distances import coordinates
+    if lat is None and lon is None and geometry is None and "geometry" not in frame and not isinstance(frame, gpd.GeoDataFrame):
+        from ._data_enrichment import __find_coord_columns
+        found, lat, lon = __find_coord_columns(frame)
+        if not found:
+            raise ValueError("Provide longitude and latitude columns or geometry.")
+    if isinstance(frame, gpd.GeoDataFrame) and geometry is None and crs is None:
+        # As in previous releases, the active geometry takes precedence.
+        geometry = frame.geometry.name
+    xy, pos, inverse = coordinates(frame, lat, lon, geometry, crs)
+    if not len(pos):
+        raise ValueError("No valid point coordinates.")
+    data = frame.iloc[pos].copy()
+    return gpd.GeoDataFrame(pd.DataFrame(data), geometry=gpd.points_from_xy(*xy[inverse].T, crs=4326))
 
 
 @validate
@@ -732,7 +501,7 @@ def plot_point_map(
     label_size: Union[int, float] = 11,
     label_layout: str = "move",
     label_priority: Optional[str] = None,
-    overlay: bool = False
+    overlay: bool = False, input_crs=None
 ) -> Axes:
     """
     Plot points, optionally on axes returned by plot_map.
@@ -772,8 +541,7 @@ def plot_point_map(
         raise ValueError("overlay requires existing map axes with a known CRS.")
     if overlay and add_map_background:
         raise ValueError("Add the background on the base map before overlaying points.")
-    df = df0.copy()
-    df = _create_geo_dataframe(df, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)
+    df = _map_points(df0, latitude_column, longitude_column, geometry_column, input_crs)
     target = ax._geo_ita_crs if overlay else cfg.OPENSTREETMAP_CRS
     df = df.to_crs(target)
     if overlay:
@@ -927,158 +695,34 @@ def plot_point_map_interactive(
     color_column: str = None,
     info_dict: Dict[str, str] = None,
     title: str = None,
-    table: bool = True,
+    table: Optional[bool] = None,
     width: int = 1500,
     height: int = 800,
     save_path: Union[str, Path] = None,
     show_plot: bool = True,
-    add_map_background: bool = False
-) -> Plot:
+    add_map_background: bool = False,
+    *, ax=None, overlay: bool = False, size_column=None, labels=False,
+    color="#df5b29", marker_size=9, layer_name="Sites", input_crs=None,
+):
+    """Return a standalone Bokeh view or add sites to an interactive map.
+
+    Supply info_dict={column: caption} to limit exported tooltip and table fields.
+    The site table defaults to on for standalone maps and off for overlays.
     """
-    Plots an interactive point map based on the provided DataFrame and filters.
-
-    Parameters:
-    - df0 (pd.DataFrame): DataFrame containing the data to plot.
-    - latitude_column (str, optional): Column name for latitude. Defaults to None.
-    - longitude_column (str, optional): Column name for longitude. Defaults to None.
-    - geometry_column (str, optional): Column name for geographic data. Defaults to None.
-    - filter_comune (Union[str, List[str]], optional): Filter for specific Comune. Defaults to None.
-    - filter_provincia (Union[str, List[str]], optional): Filter for specific Provincia. Defaults to None.
-    - filter_regione (Union[str, List[str]], optional): Filter for specific Regione. Defaults to None.
-    - color_tag (str, optional): Column name for color coding. Defaults to None.
-    - info_dict (Dict[str, str], optional): Dictionary for additional information to display. Defaults to None.
-    - title (str, optional): Title of the plot. Defaults to None.
-    - table (bool, optional): Whether to display a data table. Defaults to True.
-    - width (int, optional): Width of the plot. Defaults to 1500.
-    - height (int, optional): Height of the plot. Defaults to 800.
-    - save_path (Union[str, Path], optional): Path to save the plot. Defaults to None.
-    - show_plot (bool, optional): Whether to display the plot. Defaults to True.
-
-    Returns:
-    - Plot: Bokeh Plot object.
-    """
-    margins, shape = _get_margins(filter_comune=filter_comune,
-                                  filter_provincia=filter_provincia,
-                                  filter_regione=filter_regione, crs=cfg.OPENSTREETMAP_CRS)
-
-    plot = figure(x_range=(margins[0][0], margins[0][1]),
-                  y_range=(margins[1][0], margins[1][1]),
-                  x_axis_type="mercator", y_axis_type="mercator", width=width, height=height)
-    add_background(plot, shape, add_map_background)
-
-    if title is not None:
-        plot.title.text = title
-        plot.title.align = 'center'
-
-    column_list = list(df0.columns)
-
-    df = _create_geo_dataframe(df0, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)
-    if latitude_column is None:
-        latitude_column = "geo_ita_lat"
-        longitude_column = "geo_ita_lon"
-    df[latitude_column] = df.geometry.y
-    df[longitude_column] = df.geometry.x
-    df = df.to_crs(cfg.OPENSTREETMAP_CRS)
-    if filter_regione or filter_comune or filter_provincia:
-        df = gpd.tools.sjoin(df, shape, predicate='within')
-
-    if info_dict is not None:
-        table_columns = list(info_dict.keys())
-    else:
-        table_columns = column_list[:10]
-        table_columns += [color_column] if color_column is not None else []
-        if "geometry" in table_columns:
-            table_columns.remove("geometry")
-    if (latitude_column is not None) and (latitude_column not in table_columns):
-        table_columns.append(latitude_column)
-        table_columns.append(longitude_column)
-
-    table_columns = list(set(table_columns))
-
-    df['x'] = df.geometry.x
-    df['y'] = df.geometry.y
-    df = pd.DataFrame(df.drop(columns='geometry'))
-
-    source = ColumnDataSource(df)
-    if info_dict is not None:
-        columns = [TableColumn(field=a, title=b) for a, b in info_dict.items()]
-    else:
-        columns = [TableColumn(field=a, title=a) for a in table_columns if
-                   a not in [longitude_column, latitude_column, geometry_column]]
-
-    legend = False
-    if color_column is not None:
-        if is_numeric_dtype(df[color_column]):
-            min_values = df[color_column].min()
-            max_values = df[color_column].max()
-            if min_values >= 0:
-                exp_cmap = LinearColorMapper(palette=Reds9[::-1], low=0,
-                                             high=max_values)
-            else:
-                palette_max = max(np.abs(min_values), max_values)
-                exp_cmap = LinearColorMapper(palette=RdYlGn11[::-1], low=-palette_max,
-                                             high=palette_max)
-            fill_color = {'field': color_column, 'transform': exp_cmap}
-        elif is_string_dtype(df[color_column]):
-            values = list(df[color_column].unique())
-            n_values = len(values)
-            fill_color = {"field": color_column, "transform": CategoricalColorMapper(factors=values,
-                                                                                     palette=Category20[
-                                                                                         20] if n_values > 10 else
-                                                                                     Category10[10])}
-            legend = True
-        else:
-            fill_color = "lime"
-    else:
-        fill_color = "lime"
-
-    if legend:
-        plot1 = plot.scatter(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
-                            legend_field=color_column,
-                            source=source)
-        plot.legend.title = color_column
-        plot.legend.title_text_font_size = "20px"
-        plot.legend.title_text_font_style = "bold"
-    else:
-        plot1 = plot.scatter(x="x", y="y", size=7, fill_color=fill_color, line_width=0.5,
-                            source=source)
-
-    tooltips1 = []
-    if info_dict is not None:
-        for key, values in info_dict.items():
-            if is_numeric_dtype(df[key]):
-                tooltips1.append((values, '@' + key + '{0.[0] a}'))
-            else:
-                tooltips1.append((values, '@' + key))
-    else:
-        for values in table_columns:
-            if values not in [longitude_column, latitude_column, geometry_column]:
-                if is_numeric_dtype(df[values]):
-                    tooltips1.append((values, '@' + values + '{0.[0] a}'))
-                else:
-                    tooltips1.append((values, '@' + values))
-    if (latitude_column is not None) and (longitude_column is not None):
-        tooltips1.append(
-            ("Coords", "(@" + latitude_column + "{0,0.[0000000]}-@" + longitude_column + "{0,0.[0000000]})"))
-
-    plot.add_tools(HoverTool(renderers=[plot1], tooltips=tooltips1))
-
-    plot.toolbar.active_scroll = plot.select_one(WheelZoomTool)
-    if table:
-        data_table = DataTable(source=source, columns=columns)
-        p = row(plot, data_table)
-    else:
-        p = plot
-    if save_path is not None:
-        output_file(save_path, mode='inline')
-        save(p)
-    if show_plot:
-        if save_path is None:
-            from bokeh.resources import INLINE
-            show(p, resources=INLINE)
-        else:
-            os.startfile(save_path)
-    return p
+    if overlay != (ax is not None):
+        raise ValueError("Set overlay=True and ax to an existing interactive map together.")
+    if overlay and add_map_background:
+        raise ValueError("Choose the background on the base map.")
+    df = _map_points(df0, latitude_column, longitude_column, geometry_column, input_crs)
+    filtered = any(v is not None for v in (filter_comune, filter_provincia, filter_regione))
+    shape = None
+    if not overlay or filtered:
+        _, shape = _get_margins(filter_comune=filter_comune, filter_provincia=filter_provincia,
+                                filter_regione=filter_regione, crs=cfg.OPENSTREETMAP_CRS)
+    return _interactive.points(df, shape, filtered, color_column, info_dict, title,
+                               not overlay if table is None else table, width, height,
+                               save_path, show_plot, add_map_background, ax, size_column,
+                               labels, color, marker_size, layer_name)
 
 
 def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",

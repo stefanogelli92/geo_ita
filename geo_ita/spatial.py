@@ -8,7 +8,9 @@ from .src._distances import _TOLERANCE
 from .src._spatial_index import SpatialIndex, extract, project, _return
 from .src._coverage import CoverageResult, coverage
 
-__all__ = ["CoverageResult", "coverage", "SpatialIndex", "nearest", "within_distance", "aggregate_nearby"]
+from .src._density_grid import DensityGrid
+
+__all__ = ["DensityGrid", "CoverageResult", "coverage", "SpatialIndex", "nearest", "within_distance", "aggregate_nearby"]
 
 
 def _metres(value):
