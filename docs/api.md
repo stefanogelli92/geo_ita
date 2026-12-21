@@ -88,6 +88,8 @@ See [row counts, offline lookup and diagnostics](quality-offline.md) for example
 
 All static polygon and point functions accept `label_layout` and `label_priority`. See [placement options](maps.md#label-placement). Static administrative maps return Matplotlib axes.
 
+- `plot_density_map(df0, *, territory=None, level="comune", method=None, weights=None, cell_m=None, sigma_m=None, **options)` returns Matplotlib axes. See [point density](maps.md#point-density).
+- `plot_coverage(area, *, sites=None, longitude_column="lon", latitude_column="lat", ax=None, title=None, show_plot=True, save_path=None, dpi=150, colors=None, show_legend=True)` renders precomputed coverage zones.
 - `plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu", save_path=None, show_plot=True, ax=None, labels=False, label_box=False, breaks=None, vmin=None, vmax=None, crs=None, label_size=11, label_layout="move", label_priority=None)` returns a Matplotlib Axes. See [map examples](maps.md).
 - `plot_choropleth_map_regionale(df: pd.DataFrame, regione_column: str, color_column: str, **kwargs)`
 - `plot_choropleth_map_provinciale(df: pd.DataFrame, provincia_column: str, color_column: str, **kwargs)`

@@ -45,7 +45,14 @@ def main():
         assert aggregate_nearby(points, index, radius=100).match_count.tolist() == [1, 1]
         from geo_ita.spatial import coverage
         assert coverage(index, points, radius=100).summary["covered_count"] == 2
-        area = coverage(points, mode="area", territory="Roma", radius=500)
+        area = coverage(points, mode="area", territory="Roma", radius=500, return_geometry=True)
+        from geo_ita.plot import plot_density_map, plot_coverage
+        import matplotlib.pyplot as plt
+        ax = plot_density_map(points, territory="Roma", cell_m=1000, show_plot=False)
+        assert ax.images[0].get_array().sum() == 1
+        plt.close(ax.figure)
+        ax = plot_coverage(area, sites=points, show_plot=False)
+        plt.close(ax.figure)
         assert 0 < area.summary["coverage_pct"] < 100
         print(version("geo-ita"), report)
 

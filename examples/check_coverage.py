@@ -35,18 +35,10 @@ def main():
         print("Population unavailable" if pct is None else f"Population served: {pct:.1f}%")
     if args.map:
         import matplotlib.pyplot as plt
-        import geopandas as gpd
-        from matplotlib.patches import Patch
+        from geo_ita.plot import plot_coverage
 
-        colors = {"uncovered": "#e0e6ea", "exclusive": "#42b6a6", "overlap": "#143d63"}
-        ax = zones.plot(color=zones["zone"].map(colors), figsize=(8, 6))
-        points = gpd.GeoSeries(gpd.points_from_xy(sites.lon, sites.lat), crs=4326)
-        points.to_crs(zones.crs).plot(ax=ax, color="#f79736", edgecolor="white", markersize=70)
-        ax.legend(handles=[Patch(color=c, label=z.title()) for z, c in colors.items()],
-                  loc="lower left", frameon=False)
-        ax.set_title("Bologna | Service coverage by number of sites")
-        ax.set_axis_off()
-        plt.savefig(args.map, dpi=150, bbox_inches="tight")
+        ax = plot_coverage(area, sites=sites, title="Bologna | Service coverage",
+                           save_path=args.map, show_plot=False)
         plt.close(ax.figure)
 
 

@@ -141,6 +141,45 @@ line intersection tests. For thousands of locations, label a subset, zoom in
 or use the interactive point map. Run `python -m examples.label_layout`
 to reproduce these images.
 
+## Point density
+
+Use `plot_density_map` for both views. The default counts rows per grid
+cell. A numeric `weights` column sums non-negative values instead.
+Duplicate locations retain all contributions. The legend can be customised
+with `legend_label`. Use `ax`, `show_plot=False`, `save_path`, `vmin`,
+`vmax`, `cmap` and `log_scale` as needed. Returned axes support point overlays.
+
+- Input can be a pandas or Polars table with lon/lat or longitude/latitude,
+  named columns via `longitude_column` and `latitude_column`, or point
+  geometry with a CRS. Specify `input_crs` for projected coordinate columns.
+  Invalid coordinates trigger a warning. Missing values in unrelated fields
+  have no effect. Weights must be finite and non-negative on all rows.
+- The default extent is Italy. Set `territory` and `level` as in
+  [coverage](coverage.md), or supply one of `filter_comune`,
+  `filter_provincia`, `filter_regione`. Overlapping boundaries are combined
+  before selecting points. No selected points raises a ValueError.
+- `method="grid"` uses fixed cells aligned to EPSG:3035. `cell_m` sets the
+  side length. Omit it for an extent-based resolution. Compare grids using
+  the same cell size and colour limits. The grid is limited to 2 million
+  cells. Boundary cells show the selected total without area compensation.
+- `method="smooth"` applies a Gaussian filter to the grid and divides by
+  cell area in km². `sigma_m` is the standard deviation, defaulting to three
+  cells. Choose a cell size smaller than sigma. There is no edge correction.
+  Summing displayed intensities does not recover the input total.
+- The former internal `color_column` parameter aliases `weights`. The old
+  `bw_method` parameter selects an approximate isotropic bandwidth for
+  numeric factors, Scott or Silverman. Use `sigma_m` for a reproducible metric
+  scale. The new implementation uses SciPy instead of geoplot and differs
+  from its former KDE. `add_map_background=True` needs the basemap extra
+  and network access. Set `alpha` below 1 to see tiles beneath the density.
+
+## Coverage zones
+
+Call `coverage(..., mode="area", return_geometry=True)` before `plot_coverage`.
+Pass optional `sites` with `lon` and `lat`, or specify the coordinate
+columns. The map reuses the supplied result. Use the same sites as in
+the calculation. The colour keys are `uncovered`, `exclusive` and `overlap`.
+
 ## Sharing
 
 Standard examples use local boundaries. An optional online basemap requires

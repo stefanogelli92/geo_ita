@@ -88,10 +88,9 @@ the Python version intended for testing. This creates a temporary environment
 and removes it after the trial. Installation uses the network for dependencies.
 The subsequent smoke test checks imports and core data without network access.
 
-For optional background tiles install contextily. The density module requires
-scikit-learn and its experimental plotting code needs geoplot. For a local
-wheel, pip accepts extras appended to the filename, for example
-`python -m pip install "./geo_ita-0.2.0-py3-none-any.whl[basemap,density]"`.
+Density and coverage maps run offline with the standard installation.
+The separate experimental density calculators still use the scikit-learn
+extra. For online background tiles install `geo-ita[basemap]`.
 
 ### Optional Polars and postal sources
 

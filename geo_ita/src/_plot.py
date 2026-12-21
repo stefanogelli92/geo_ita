@@ -26,6 +26,7 @@ from bokeh.models import (
 )
 from valdec.decorators import validate
 from geo_ita.src._map_background import add_background
+from geo_ita.src._density_map import plot_density_map
 
 import geo_ita.src.config as cfg
 from geo_ita.src._map_layers import annotate, classified, label_texts, point_sizes
@@ -768,7 +769,7 @@ def plot_point_map(
         Axes: Matplotlib Axes object with the plot.
     """
     if overlay and (ax is None or not getattr(ax, "_geo_ita_crs", None)):
-        raise ValueError("overlay requires axes from plot_map with a known CRS.")
+        raise ValueError("overlay requires existing map axes with a known CRS.")
     if overlay and add_map_background:
         raise ValueError("Add the background on the base map before overlaying points.")
     df = df0.copy()
@@ -1080,139 +1081,6 @@ def plot_point_map_interactive(
     return p
 
 
-@validate
-def plot_density_map(
-    df0: pd.DataFrame,
-    latitude_column: Optional[str] = None,
-    longitude_column: Optional[str] = None,
-    geometry_column: Optional[str] = None,
-    filter_comune: Union[str, List[str]] = None,
-    filter_provincia: Union[str, List[str]] = None,
-    filter_regione: Union[str, List[str]] = None,
-    color_column: Optional[str] = None,
-    color: Optional[str] = None,
-    bw_method=None,
-    log_scale: bool = False,
-    ax=None,
-    title: Optional[str] = None,
-    title_size: float = 20,
-    save_path: Union[str, Path] = None,
-    add_map_background: bool = False,
-    show_plot: bool = True,
-    dpi: int = 100
-) -> Axes:
-    """
-    Plots a density map based on the provided DataFrame and filters.
-
-    Args:
-        df0 (pd.DataFrame): DataFrame containing the data to plot.
-        latitude_column (str, optional): Column name for latitude. Defaults to None.
-        longitude_column (str, optional): Column name for longitude. Defaults to None.
-        geometry_column (str, optional): Column name for geographic data. Defaults to None.
-        filter_comune (Union[str, List[str]], optional): Filter for specific Comune. Defaults to None.
-        filter_provincia (Union[str, List[str]], optional): Filter for specific Provincia. Defaults to None.
-        filter_regione (Union[str, List[str]], optional): Filter for specific Regione. Defaults to None.
-        color_column (str, optional): Column name for color coding. Defaults to None.
-        color (str, optional): Color to use for the points. Defaults to None.
-        bw_method (float, optional): Bandwidth method for the KDE. Defaults to None.
-        log_scale (bool, optional): Whether to use a logarithmic scale. Defaults to False.
-        ax (Axes, optional): Matplotlib Axes object to plot on. Defaults to None.
-        title (str, optional): Title of the plot. Defaults to None.
-        title_size (float, optional): Font size for the title. Defaults to 20.
-        save_path (Union[str, Path], optional): Path to save the plot. Defaults to None.
-        add_map_background (bool, optional): Fetch online map tiles. Defaults to False.
-        show_plot (bool, optional): Whether to display the plot. Defaults to True.
-        dpi (int, optional): Resolution of the saved plot. Defaults to 100.
-
-    Returns:
-        Axes: Matplotlib Axes object with the plot.
-    """
-    from datetime import datetime
-    start = datetime.now()
-    df = _create_geo_dataframe(df0, lat_tag=latitude_column, long_tag=longitude_column, geo_tag=geometry_column)
-    df.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
-    end = datetime.now()
-    logger.debug(f"Time to create geo dataframe: {end - start}.")
-
-    start = datetime.now()
-    filter_level, filter_list = _get_filter_params(filter_regione, filter_provincia, filter_comune)
-    filter_list = ensure_list(filter_list)
-    if filter_list is not None:
-        shape = get_df(filter_level)
-        shape = _filter_data(shape, filter_list, filter_level)
-        shape = gpd.GeoDataFrame(shape, geometry="geometry")
-        if shape.crs is None:
-            shape.set_crs(cfg.SHAPE_CRS, inplace=True)
-        shape.to_crs(cfg.OPENSTREETMAP_CRS, inplace=True)
-        shape_list = [(shape, 0.4, "0.6")]
-        if filter_level == GeoLevel.REGIONE:
-            shape_list.extend(_get_additional_shapes(GeoLevel.PROVINCIA, filter_list, filter_level))
-        elif filter_level == GeoLevel.PROVINCIA:
-            shape_list.extend(_get_additional_shapes(GeoLevel.COMUNE, filter_list, filter_level))
-    else:
-        shape_list = _get_default_shapes()
-        shape = get_df(GeoLevel.REGIONE)
-        shape = gpd.GeoDataFrame(shape, geometry="geometry")
-
-    df.sindex
-    shape.sindex
-    bbox = shape.total_bounds
-    df = df.cx[bbox[0]:bbox[2], bbox[1]:bbox[3]]
-
-    df = gpd.tools.sjoin(df, shape[["geometry"]], predicate='intersects', how="inner")
-
-    end = datetime.now()
-    logger.debug(f"Time to filter data: {end - start}.")
-
-    start = datetime.now()
-    fig = None
-    if ax is None:
-        gcrs = _optional_plot_module("geoplot.crs", "density")
-        fig, ax = plt.subplots(subplot_kw={'projection': gcrs.WebMercator()})
-
-    if title:
-        ax.set_title(title, fontsize=title_size)
-
-    _plot_density(df, ax, color_column, color, bw_method, log_scale, shape)
-    end = datetime.now()
-    logger.debug(f"Time to plot density: {end - start}.")
-
-    start = datetime.now()
-    if add_map_background:
-        ctx = _optional_plot_module("contextily", "basemap")
-        ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik)
-    _plot_shapes(ax, shape_list)
-
-    ax.axis('off')
-    if save_path:
-        plt.savefig(save_path, bbox_inches='tight', dpi=dpi)
-    if show_plot:
-        plt.show()
-    end = datetime.now()
-    logger.debug(f"Time to add map background: {end - start}.")
-    return ax
-
-
-def _plot_density(df, ax, color_tag, color, bw_method, log_scale, shape):
-    shape["geometry"] = shape["geometry"].buffer(0)
-    shape = shape.explode(index_parts=False)
-    shape = shape[~shape["geometry"].is_empty]
-
-    df.to_crs(cfg.GEOPLOT_CRS, inplace=True)
-    shape.to_crs(cfg.GEOPLOT_CRS, inplace=True)
-    df = df.dropna()
-    weights = df[color_tag].values if color_tag else None
-    gplt = _optional_plot_module("geoplot", "density")
-    gcrs = _optional_plot_module("geoplot.crs", "density")
-    gplt.kdeplot(
-        df, projection=gcrs.WebMercator(),
-        weights=weights, color=color or "Blue", cbar=False,
-        bw_method=bw_method, fill=True, log_scale=log_scale, thresh=0.05, alpha=0.7,
-        clip=shape[["geometry"]],
-        ax=ax,
-    )
-
-
 def plot_map(areas, column, *, title=None, legend_label=None, cmap="YlGnBu",
              save_path=None, show_plot=True, ax=None, labels=False, label_box=False,
              breaks=None, vmin=None, vmax=None, crs=None, label_size=11,
@@ -1295,3 +1163,38 @@ def _draw_numeric(ax, data, column, cmap, breaks, vmin, vmax, legend_label,
                   ncol=min(4, len(handles)), frameon=False)
     elif handles:
         ax.legend(handles=handles, loc="lower left", frameon=False)
+
+
+def plot_coverage(area, *, sites=None, longitude_column="lon", latitude_column="lat",
+                  ax=None, title=None, show_plot=True, save_path=None, dpi=150,
+                  colors=None, show_legend=True):
+    """Draw the zones from coverage(mode="area", return_geometry=True)."""
+    zones = getattr(area, "geometries", None)
+    if zones is None:
+        raise ValueError("Use coverage with mode='area' and return_geometry=True.")
+    palette = {"uncovered": "#e0e8ed", "exclusive": "#73cdbc", "overlap": "#0d5f73"}
+    if colors is not None:
+        if not set(colors).issubset(palette):
+            raise ValueError("Choose uncovered, exclusive or overlap colours.")
+        palette.update(colors)
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7,6), layout="constrained")
+    ax._geo_ita_crs = zones.crs
+    visible = zones[~zones.is_empty]
+    visible.plot(ax=ax, color=visible.zone.map(palette), edgecolor="#748792", linewidth=.5)
+    if sites is not None:
+        plot_point_map(sites, ax=ax, overlay=True, longitude_column=longitude_column,
+                       latitude_column=latitude_column, marker_size=65,
+                       color="#132c46", show_plot=False)
+    if show_legend:
+        names = {"uncovered":"Outside", "exclusive":"One site", "overlap":"Multiple sites"}
+        ax.legend(handles=[Patch(facecolor=v, label=names[k]) for k,v in palette.items()],
+                  loc="upper center", bbox_to_anchor=(.5,0), frameon=False, ncol=3)
+    if title:
+        ax.set_title(title)
+    ax.set_axis_off()
+    if save_path:
+        ax.figure.savefig(save_path, bbox_inches="tight", dpi=dpi)
+    if show_plot:
+        plt.show()
+    return ax

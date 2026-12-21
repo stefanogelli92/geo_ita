@@ -13,7 +13,7 @@ def test_attribution():
     assert "https://www.anagrafenazionale.interno.it/note-legali/" in attribution
 
 
-@pytest.mark.parametrize("module,extra", [("contextily", "basemap"), ("geoplot.crs", "density")])
+@pytest.mark.parametrize("module,extra", [("contextily", "basemap"), ("contextily.tile", "basemap")])
 def test_optional_plot_install_hint(monkeypatch, module, extra):
     def missing(name):
         raise ModuleNotFoundError(name=name.split(".")[0])
@@ -28,5 +28,5 @@ def test_optional_import_does_not_hide_broken_dependencies(monkeypatch):
         raise ModuleNotFoundError(name="broken_dependency")
     monkeypatch.setattr(_plot, "import_module", broken)
     with pytest.raises(ModuleNotFoundError) as error:
-        _plot._optional_plot_module("geoplot", "density")
+        _plot._optional_plot_module("contextily", "basemap")
     assert error.value.name == "broken_dependency"
